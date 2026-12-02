@@ -998,3 +998,674 @@
       }
       if (!flags.has("-s")) return fail([`grep: ${rawPath}: 가상 파일 또는 디렉터리를 찾을 수 없습니다.`]);
     }
+    if (!files.length) return ok([]);
+
+    const compilePattern = source => {
+      const regexText = flags.has("-F") ? escapeRegExp(source) : flags.has("-E") ? source : breToJs(source);
+      try { return new RegExp(regexText, flags.has("-i") ? "i" : ""); }
+      catch (error) { throw new Error(`잘못된 정규식 '${source}': ${error.message}`); }
+    };
+    let regexes;
+    try { regexes = patterns.map(compilePattern); }
+    catch (error) { return fail([`grep: ${error.message}`]); }
+    const multipleFiles = files.length > 1;
+    const rendered = [];
+    let totalMatches = 0;
+    for (const file of files) {
+      const sourceRows = file.content.replace(/\n$/, "").split("\n");
+      const matchedIndexes = [];
+      if (maxMatches > 0) {
+        for (let i = 0; i < sourceRows.length; i++) {
+          const line = sourceRows[i];
+          let match = regexes.some(regex => {
+            regex.lastIndex = 0;
+            if (flags.has("-x")) return new RegExp(`^(?:${regex.source})$`, flags.has("-i") ? "i" : "").test(line);
+            if (flags.has("-w")) return new RegExp(`\\b(?:${regex.source})\\b`, flags.has("-i") ? "i" : "").test(line);
+            return regex.test(line);
+          });
+          if (flags.has("-v")) match = !match;
+          if (match) matchedIndexes.push(i);
+          if (matchedIndexes.length >= maxMatches) break;
+        }
+      }
+      totalMatches += matchedIndexes.length;
+      if (flags.has("-q")) continue;
+      const filePrefix = multipleFiles ? `${file.path}:` : "";
+      if (flags.has("-c")) { rendered.push(`${filePrefix}${matchedIndexes.length}`); continue; }
+      if (flags.has("-l")) { if (matchedIndexes.length) rendered.push(file.path); continue; }
+      const included = new Set();
+      matchedIndexes.forEach(index => {
+        for (let j = Math.max(0, index - before); j <= Math.min(sourceRows.length - 1, index + after); j++) included.add(j);
+      });
+      const fileRows = [];
+      [...included].sort((a,b) => a-b).forEach(index => {
+        const isMatch = matchedIndexes.includes(index);
+        const prefix = `${filePrefix}${flags.has("-n") ? `${index + 1}${isMatch ? ":" : "-"}` : ""}`;
+        const colorMode = options["--color"] || (flags.has("--color") ? "auto" : "never");
+        // The simulated terminal is color-capable, so grep --color=auto renders SGR highlights here.
+        const colorEnabled = flags.has("--color") && (colorMode === "always" || colorMode === "auto") && isMatch && !flags.has("-v");
+        const paint = value => {
+          if (!colorEnabled) return value;
+          let colored = value;
+          regexes.forEach(regex => {
+            const matcher = new RegExp(regex.source, `${flags.has("-i") ? "i" : ""}g`);
+            colored = colored.replace(matcher, hit => `\u001b[01;31m${hit}\u001b[0m`);
+          });
+          return colored;
+        };
+        if (flags.has("-o") && isMatch && !flags.has("-v")) {
+          regexes.forEach(regex => {
+            const globalRegex = new RegExp(regex.source, `${flags.has("-i") ? "i" : ""}g`);
+            for (const hit of sourceRows[index].matchAll(globalRegex)) fileRows.push(`${prefix}${paint(hit[0])}`);
+          });
+        } else fileRows.push(`${prefix}${paint(sourceRows[index])}`);
+      });
+      rendered.push(...fileRows);
+    }
+    if (flags.has("-q")) return totalMatches ? ok([]) : fail([]);
+    if (!rendered.length) rendered.push("(no matching lines)");
+    if (flags.has("--color")) {
+      const when = options["--color"] || "auto";
+      if (!["always", "never", "auto"].includes(when)) return fail([`grep: --color=${when} 값은 always, never, auto 중 하나여야 합니다.`]);
+    }
+    rendered.push(`# grep: ${totalMatches} matching line(s) across ${files.length} file(s); patterns=${patterns.length}; -m=${options["-m"] === undefined ? "unlimited" : maxMatches}; flags=${getOptionSummary(p.parsed)}`);
+    return ok(rendered);
+  }
+
+  function runUfw(rawArgs) {
+    const p = parsedCommand("ufw", rawArgs);
+    if (p.error) return fail([...p.error, "도움말: help ufw"]);
+    const { args, flags } = p;
+    const action = String(args[0] || "status").toLowerCase();
+    const sub = String(args[1] || "").toLowerCase();
+    const forbidden = new Set(["enable", "disable", "reset", "allow", "deny", "reject", "limit", "delete", "insert", "route"]);
+    if (forbidden.has(action)) return fail([`ufw ${action}: 이 프로젝트는 읽기 전용으로 방화벽 정책 변경을 지원하지 않습니다.`, "지원 조회: ufw status [verbose|numbered] · ufw show added · ufw version"]);
+    if (action === "version") return ok(["ufw 0.36 (synthetic compatibility label)"]);
+    if (action === "show" && sub === "added") return ok(["Added user rules (SAMPLE)", "ufw allow 80/tcp", "ufw allow 443/tcp", "[SIMULATION] Rules are documentation samples only."]);
+    if (action !== "status") return fail(["ufw: 이 학습 프로필은 status, show added, version만 지원합니다."]);
+    if (!["", "verbose", "numbered"].includes(sub)) return fail([`ufw status: 알 수 없는 인수 '${sub}'`]);
+    const rules = ["22/tcp ALLOW IN 192.0.2.0/24", "80/tcp ALLOW IN Anywhere", "443/tcp ALLOW IN Anywhere"];
+    const lines = ["Status: active (SAMPLE)"];
+    if (sub === "verbose") lines.push("Logging: on (low)", "Default: deny (incoming), allow (outgoing), disabled (routed)", "New profiles: skip");
+    if (sub === "numbered") rules.forEach((rule, i) => lines.push(`[ ${i + 1}] ${rule}`));
+    else lines.push(...rules);
+    if (flags.has("--dry-run")) lines.unshift("[DRY RUN] No change operation is available; showing the read-only fixture.");
+    return ok(lines.concat("[SIMULATION] No firewall rule was read from or written to the host."));
+  }
+
+  function runIptables(rawArgs) {
+    const p = parsedCommand("iptables", rawArgs);
+    if (p.error) return fail([...p.error, "도움말: help iptables"]);
+    const { args, flags, options } = p;
+    const table = String(options["-t"] || "filter");
+    const tableChains = {
+      filter: ["INPUT", "FORWARD", "OUTPUT"],
+      nat: ["PREROUTING", "INPUT", "OUTPUT", "POSTROUTING"],
+      mangle: ["PREROUTING", "INPUT", "FORWARD", "OUTPUT", "POSTROUTING"],
+      raw: ["PREROUTING", "OUTPUT"]
+    };
+    if (!tableChains[table]) return fail([`iptables: 지원하지 않는 table '${table}'`]);
+    if (flags.has("-L") && flags.has("-S")) return fail(["iptables: -L(표 형식)과 -S(명령 형식)는 한 번에 하나만 사용하세요."]);
+    const actionArgs = args.filter(item => item !== "-L" && item !== "-S");
+    if (actionArgs.length > 1) return fail(["iptables: 체인 이름은 하나만 지정할 수 있습니다."]);
+    const chain = actionArgs[0] || null;
+    if (chain && !tableChains[table].includes(chain)) return fail([`iptables: ${table} 테이블에 '${chain}' 체인이 없습니다.`, `사용 가능: ${tableChains[table].join(", ")}`]);
+    const data = {
+      filter: [
+        { chain: "INPUT", target: "ACCEPT", proto: "tcp", source: "0.0.0.0/0", destination: "0.0.0.0/0", extra: "tcp dpt:443", packets: 1820, bytes: 221000 },
+        { chain: "INPUT", target: "ACCEPT", proto: "tcp", source: "0.0.0.0/0", destination: "0.0.0.0/0", extra: "tcp dpt:80", packets: 940, bytes: 107000 },
+        { chain: "OUTPUT", target: "ACCEPT", proto: "all", source: "0.0.0.0/0", destination: "0.0.0.0/0", extra: "", packets: 1220, bytes: 88000 },
+        { chain: "FORWARD", target: "DROP", proto: "all", source: "0.0.0.0/0", destination: "0.0.0.0/0", extra: "", packets: 0, bytes: 0 }
+      ],
+      nat: [
+        { chain: "POSTROUTING", target: "MASQUERADE", proto: "all", source: "192.0.2.0/24", destination: "0.0.0.0/0", extra: "", packets: 18, bytes: 2048 },
+        { chain: "PREROUTING", target: "DNAT", proto: "tcp", source: "0.0.0.0/0", destination: "198.51.100.10", extra: "tcp dpt:443 to:192.0.2.10:443", packets: 12, bytes: 960 }
+      ],
+      mangle: [],
+      raw: []
+    }[table];
+    const policies = Object.fromEntries(tableChains[table].map(name => [name, table === "filter" && ["INPUT", "FORWARD"].includes(name) ? "DROP" : "ACCEPT"]));
+    const selectedChains = chain ? [chain] : tableChains[table];
+    if (flags.has("-S")) {
+      const lines = [`# table ${table}`];
+      selectedChains.forEach(name => lines.push(`-P ${name} ${policies[name]}`));
+      data.filter(row => selectedChains.includes(row.chain)).forEach(row => {
+        lines.push(`-A ${row.chain} ${row.target} ${row.proto} -- ${row.source} ${row.destination}${row.extra ? ` ${row.extra}` : ""}`);
+      });
+      return ok(lines.concat("[SIMULATION] Read-only rule fixture; no firewall configuration was changed."));
+    }
+    if (!flags.has("-L")) return fail(["iptables: 조회 명령을 지정하세요: -L 또는 -S", "예: iptables -L · iptables -t nat -L POSTROUTING -n -v"]);
+    const lines = [];
+    selectedChains.forEach((selected, chainIndex) => {
+      if (chainIndex) lines.push("");
+      lines.push(`Chain ${selected} (policy ${policies[selected]})`);
+      lines.push(flags.has("-v")
+        ? " pkts bytes target     prot opt in     out     source               destination"
+        : "target     prot opt source               destination");
+      const rules = data.filter(row => row.chain === selected);
+      rules.forEach((row, index) => {
+        const prefix = flags.has("--line-numbers") ? `${index + 1} ` : "";
+        const target = row.target.padEnd(10);
+        const source = flags.has("-n") ? row.source : row.source.replace("192.0.2.0/24", "training-lan/24");
+        const destination = flags.has("-n") ? row.destination : row.destination.replace("198.51.100.10", "edge.training.local");
+        if (flags.has("-v")) {
+          const packets = flags.has("-x") ? String(row.packets) : row.packets.toLocaleString("en-US");
+          const bytes = flags.has("-x") ? String(row.bytes) : row.bytes.toLocaleString("en-US");
+          lines.push(`${prefix}${packets.padStart(5)} ${bytes.padStart(7)} ${target} ${row.proto.padEnd(4)} --   *      *       ${source.padEnd(20)} ${destination}${row.extra ? ` ${row.extra}` : ""}`);
+        } else {
+          lines.push(`${prefix}${target} ${row.proto.padEnd(4)} -- ${source.padEnd(20)} ${destination}${row.extra ? ` ${row.extra}` : ""}`);
+        }
+      });
+      if (!rules.length) lines.push("(no rules in selected fixture chain)");
+    });
+    if (flags.has("-v")) lines.push(`Counters: ${flags.has("-x") ? "exact" : "formatted"} packet/byte counters shown.`);
+    if (flags.has("--line-numbers")) lines.push("Rule numbers are local to each displayed chain.");
+    return ok(lines.concat(`[SIMULATION] Read-only ${table} table fixture; no firewall rule was queried from or written to the host.`));
+  }
+
+  const PROCESS_ROWS = [
+    { user: "root", pid: 1, ppid: 0, cpu: 0.0, mem: 0.4, tty: "?", stat: "Ss", stime: "08:00", time: "00:00:03", command: "systemd", sessionLeader: true },
+    { user: "root", pid: 412, ppid: 1, cpu: 0.1, mem: 0.8, tty: "?", stat: "Ss", stime: "08:01", time: "00:00:01", command: "sshd", sessionLeader: true },
+    { user: "www-data", pid: 522, ppid: 1, cpu: 0.2, mem: 1.8, tty: "?", stat: "S", stime: "08:02", time: "00:00:10", command: "nginx: worker", sessionLeader: false },
+    { user: "app", pid: 610, ppid: 1, cpu: 0.5, mem: 2.1, tty: "?", stat: "S", stime: "08:03", time: "00:00:14", command: "app-server", sessionLeader: false },
+    { user: "analyst", pid: 801, ppid: 790, cpu: 0.0, mem: 0.1, tty: "pts/0", stat: "R+", stime: "09:00", time: "00:00:00", command: "bash (virtual)", sessionLeader: false }
+  ];
+  const PS_FIELDS = new Set(["user", "uid", "pid", "ppid", "c", "pcpu", "%cpu", "pmem", "%mem", "tty", "stat", "stime", "time", "comm", "args", "cmd"]);
+  function runPs(rawArgs) {
+    const p = parsedCommand("ps", rawArgs);
+    if (p.error) return fail([...p.error, "도움말: help ps"]);
+    const { flags, options, args } = p;
+    const bsd = args.includes("aux") || args.includes("auwx") || args.includes("axu");
+    if (args.some(arg => /^[a-z]+$/i.test(arg) && arg !== "aux" && arg !== "auwx" && arg !== "axu")) return fail(["ps: 이 학습 프로필에서 지원하는 BSD 스타일은 aux뿐입니다."]);
+    let rows = [...PROCESS_ROWS];
+    const all = flags.has("-e") || flags.has("-A") || bsd;
+    const explicitSelectors = flags.has("-p") || flags.has("-u");
+    if (explicitSelectors) {
+      rows = rows.filter(row => (flags.has("-p") && String(row.pid) === String(options["-p"])) || (flags.has("-u") && row.user === options["-u"]));
+    }
+    if (flags.has("-r")) rows = rows.filter(row => row.stat.includes("R"));
+    if (!all && !explicitSelectors && !flags.has("-a") && !flags.has("-x")) rows = rows.filter(row => row.tty === "pts/0");
+    if (flags.has("-a") && !flags.has("-x") && !all) rows = rows.filter(row => row.tty !== "?" && !row.sessionLeader);
+    if (flags.has("-x") && !flags.has("-a") && !all) rows = rows.filter(row => row.tty === "?" || row.tty === "pts/0");
+    if (options["--sort"]) {
+      const key = options["--sort"];
+      if (!["pid", "%cpu", "%mem"].includes(key)) return fail([`ps: 지원하지 않는 sort key '${key}'`]);
+      const field = key === "%cpu" ? "cpu" : key === "%mem" ? "mem" : "pid";
+      rows.sort((a,b) => field === "pid" ? a[field] - b[field] : b[field] - a[field]);
+    }
+    const cols = String(options["-o"] || (bsd ? "user,pid,%cpu,%mem,tty,stat,comm" : flags.has("-f") ? "uid,pid,ppid,c,stime,tty,time,cmd" : all ? "pid,tty,stat,time,comm" : "pid,tty,stat,time,comm")).split(",").map(x => x.trim());
+    const aliases = { c: "cpu", pcpu: "cpu", "%cpu": "cpu", pmem: "mem", "%mem": "mem", args: "command", cmd: "command", comm: "command", uid: "user" };
+    const bad = cols.filter(col => !PS_FIELDS.has(col));
+    if (bad.length) return fail([`ps: 알 수 없는 output field: ${bad.join(", ")}`, `지원 fields: ${[...PS_FIELDS].join(", ")}`]);
+    const labels = { user:"USER", uid:"UID", pid:"PID", ppid:"PPID", cpu:"%CPU", mem:"%MEM", tty:"TTY", stat:"STAT", stime:"STIME", time:"TIME", command:"COMMAND" };
+    const valFor = (row, col) => {
+      const key = aliases[col] || col;
+      if (key === "user") return col === "uid" ? ({ root: "0", "www-data": "33", app: "1002", analyst: "1001" }[row.user]) : row.user;
+      return row[key] ?? "?";
+    };
+    const lines = [cols.map(col => (col === "c" ? "C" : (labels[aliases[col] || col] || col.toUpperCase())).padEnd(13)).join("")];
+    rows.forEach(row => lines.push(cols.map(col => String(valFor(row, col)).padEnd(13)).join("")));
+    if (!rows.length) lines.push("(no matching processes)");
+    lines.push(`Selection: ${all ? "all fixture processes" : "selected process set"}${bsd ? " · BSD aux personality" : ""}`);
+    return ok(lines.concat("[SIMULATION] Synthetic process table; no process was queried."));
+  }
+
+  const LSOF_ROWS = [
+    { command: "nginx", pid: 522, user: "www-data", type: "IPv4", proto: "TCP", host: "*", port: "443", name: "*:443 (LISTEN)" },
+    { command: "nginx", pid: 522, user: "www-data", type: "IPv4", proto: "TCP", host: "*", port: "80", name: "*:80 (LISTEN)" },
+    { command: "sshd", pid: 412, user: "root", type: "IPv4", proto: "TCP", host: "*", port: "22", name: "*:22 (LISTEN)" },
+    { command: "dns-cache", pid: 205, user: "system", type: "IPv4", proto: "UDP", host: "127.0.0.1", port: "53", name: "127.0.0.1:53" },
+    { command: "app-server", pid: 610, user: "app", type: "IPv4", proto: "TCP", host: "192.0.2.10", port: "8443", name: "192.0.2.10:8443 (ESTABLISHED)" }
+  ];
+  function runLsof(rawArgs) {
+    const p = parsedCommand("lsof", rawArgs);
+    if (p.error) return fail([...p.error, "도움말: help lsof"]);
+    const { flags, options } = p;
+    const groups = [];
+    if (flags.has("-i")) {
+      const value = String(options["-i"] === true ? "" : options["-i"]);
+      groups.push(row => {
+        const proto = /TCP|UDP/i.exec(value)?.[0]?.toUpperCase();
+        const port = /:(\d+)/.exec(value)?.[1];
+        const host = /@([^:]+)/.exec(value)?.[1];
+        return (!proto || row.proto === proto) && (!port || row.port === port) && (!host || row.host === host || row.host === "*");
+      });
+    }
+    if (options["-p"]) groups.push(row => String(row.pid) === String(options["-p"]));
+    if (options["-u"]) groups.push(row => row.user === options["-u"]);
+    if (options["-c"]) groups.push(row => row.command.startsWith(String(options["-c"])));
+    let rows = [...LSOF_ROWS];
+    if (groups.length) rows = rows.filter(row => flags.has("-a") ? groups.every(fn => fn(row)) : groups.some(fn => fn(row)));
+    if (flags.has("-t")) return ok(rows.map(row => String(row.pid)).filter((item, index, arr) => arr.indexOf(item) === index));
+    const numeric = flags.has("-n"), portNumeric = flags.has("-P");
+    const lines = ["COMMAND     PID USER       FD   TYPE   DEVICE NAME"];
+    rows.forEach(row => {
+      const displayName = !portNumeric ? row.name.replace(/:443(?=$|\s)/, ":https").replace(/:80(?=$|\s)/, ":http").replace(/:22(?=$|\s)/, ":ssh").replace(/:53(?=$|\s)/, ":domain") : row.name;
+      const host = numeric ? row.host : (row.host === "127.0.0.1" ? "localhost" : row.host);
+      lines.push(`${row.command.padEnd(11)} ${String(row.pid).padEnd(3)} ${row.user.padEnd(10)}  5u   ${row.type.padEnd(6)} 0,0 ${displayName.replace(row.host, host)}`);
+    });
+    if (!rows.length) lines.push("(no matching open files in fixture)");
+    if (flags.has("-a")) lines.push("Selection logic: AND across specified selection groups.");
+    else if (groups.length > 1) lines.push("Selection logic: OR across specified selection groups (default).");
+    lines.push(`Numeric host=${numeric}; numeric port=${portNumeric}; socket selector=${groups.length ? "active" : "none"}.`);
+    return ok(lines.concat("[SIMULATION] Read-only fixture; no process or file descriptor was inspected."));
+  }
+
+  const SYSTEM_UNITS = [
+    { unit: "nginx.service", load: "loaded", active: "active", sub: "running", description: "A high performance web server", type: "service" },
+    { unit: "sshd.service", load: "loaded", active: "active", sub: "running", description: "OpenSSH server daemon", type: "service" },
+    { unit: "legacy-sync.service", load: "loaded", active: "failed", sub: "failed", description: "Unapproved sample service metadata", type: "service" },
+    { unit: "app.socket", load: "loaded", active: "active", sub: "listening", description: "Application socket", type: "socket" },
+    { unit: "multi-user.target", load: "loaded", active: "active", sub: "active", description: "Multi-user system", type: "target" },
+    { unit: "logrotate.timer", load: "loaded", active: "inactive", sub: "dead", description: "Log rotation timer", type: "timer" }
+  ];
+  function runSystemctl(rawArgs) {
+    const p = parsedCommand("systemctl", rawArgs);
+    if (p.error) return fail([...p.error, "도움말: help systemctl"]);
+    const { args, flags, options } = p;
+    const verb = args[0] || "list-units";
+    if (["start", "stop", "restart", "enable", "disable", "mask", "unmask", "daemon-reload"].includes(verb)) return fail([`systemctl ${verb}: 서비스 상태 변경은 안전상 비활성화되어 있습니다.`, "조회 전용: systemctl --failed · systemctl status nginx.service"]);
+    if (verb === "--failed") return ok(["  UNIT                 LOAD   ACTIVE SUB    DESCRIPTION", ...SYSTEM_UNITS.filter(row => row.active === "failed").map(row => `  ${row.unit.padEnd(20)} ${row.load} ${row.active} ${row.sub} ${row.description}`), "[SIMULATION] One failed-unit fixture."]);
+    if (verb === "status" || args[0] === "status") {
+      const name = args[1];
+      if (!name) return fail(["systemctl status: unit 이름이 필요합니다. 예: systemctl status nginx.service"]);
+      const unit = SYSTEM_UNITS.find(row => row.unit === name);
+      if (!unit) return fail([`systemctl: ${name}: fixture에 없는 unit입니다.`]);
+      return ok([`● ${unit.unit} - ${unit.description}`, `   Loaded: ${unit.load} (/usr/lib/systemd/system/${unit.unit}; static fixture)`, `   Active: ${unit.active} (${unit.sub})`, "   Main PID: 522 (sample)", "[SIMULATION] Unit status is synthetic; no systemctl process was run."]);
+    }
+    if (verb === "list-unit-files") return ok(["UNIT FILE                 STATE", ...SYSTEM_UNITS.map(row => `${row.unit.padEnd(25)} ${row.active === "active" ? "enabled" : row.active === "failed" ? "static" : "disabled"}`), "[SIMULATION] Unit-file inventory fixture."]);
+    if (verb === "show") {
+      const name = args[1]; const unit = SYSTEM_UNITS.find(row => row.unit === name);
+      if (!unit) return fail(["systemctl show: 존재하는 fixture unit 이름을 지정하세요."]);
+      return ok([`Id=${unit.unit}`, `LoadState=${unit.load}`, `ActiveState=${unit.active}`, `SubState=${unit.sub}`, `Description=${unit.description}`]);
+    }
+    let rows = [...SYSTEM_UNITS];
+    if (flags.has("--failed")) rows = rows.filter(row => row.active === "failed");
+    if (!flags.has("--all") && !flags.has("--failed")) rows = rows.filter(row => row.active !== "inactive");
+    if (options["--type"]) rows = rows.filter(row => row.type === options["--type"]);
+    if (options["--state"]) rows = rows.filter(row => row.active === options["--state"]);
+    const lines = ["UNIT                    LOAD   ACTIVE   SUB       DESCRIPTION"];
+    rows.forEach(row => lines.push(`${row.unit.padEnd(23)} ${row.load.padEnd(6)} ${row.active.padEnd(8)} ${row.sub.padEnd(9)} ${row.description}`));
+    if (!rows.length) lines.push("0 loaded units listed.");
+    if (flags.has("--no-pager")) lines.push("Pager: disabled.");
+    if (flags.has("--full")) lines.push("Unit description width: untruncated.");
+    if (flags.has("--plain")) lines.push("Tree decoration: disabled.");
+    return ok(lines.concat("[SIMULATION] Static unit inventory; no service state was changed."));
+  }
+
+  const LAST_ROWS = [
+    { user: "analyst", tty: "pts/0", host: "192.0.2.25", start: "Mon Nov 30 09:00:12", end: "still logged in", duration: "00:30" },
+    { user: "operator", tty: "pts/1", host: "192.0.2.26", start: "Mon Nov 30 08:11:02", end: "Mon Nov 30 08:45:00", duration: "00:33" },
+    { user: "reboot", tty: "system boot", host: "6.8.0-hackhub", start: "Wed Nov 18 06:16:00", end: "still running", duration: "12+ days" }
+  ];
+  function runLast(rawArgs) {
+    const p = parsedCommand("last", rawArgs);
+    if (p.error) return fail([...p.error, "도움말: help last"]);
+    const { flags, options } = p;
+    const count = Number(options["-n"] || 10);
+    if (!Number.isInteger(count) || count < 0 || count > 100) return fail(["last: -n은 0~100 정수여야 합니다."]);
+    let rows = [...LAST_ROWS];
+    if (!flags.has("-x")) rows = rows.filter(row => row.user !== "reboot");
+    rows = rows.slice(0, count);
+    const output = [flags.has("-a") ? "USER     TTY      LOGIN TIME                  STATUS                         HOST" : "USER     TTY      HOST              LOGIN TIME                  STATUS", ...rows.map(row => flags.has("-a")
+      ? `${row.user.padEnd(8)} ${row.tty.padEnd(8)} ${flags.has("-F") ? row.start : row.start.replace("Mon Nov 30 ", "") }  ${row.end} (${row.duration})  ${row.host}`
+      : `${row.user.padEnd(8)} ${row.tty.padEnd(8)} ${row.host.padEnd(17)} ${flags.has("-F") ? row.start : row.start.replace("Mon Nov 30 ", "") }  ${row.end} (${row.duration})`)];
+    if (flags.has("-w")) output.push("-w: full-width user and host fields are retained in this fixture.");
+    return ok(output.concat("[SIMULATION] Synthetic login history; no account log was read."));
+  }
+  function runWho(rawArgs) {
+    const p = parsedCommand("who", rawArgs);
+    if (p.error) return fail([...p.error, "도움말: help who"]);
+    const { flags } = p;
+    const sessions = [
+      { name: "analyst", line: "pts/0", time: "2026-11-30 09:00", idle: ".", pid: 801, host: "192.0.2.25", state: "+" },
+      { name: "operator", line: "pts/1", time: "2026-11-30 08:11", idle: "00:45", pid: 702, host: "192.0.2.26", state: "+" }
+    ];
+    if (flags.has("-q")) return ok([sessions.map(row => row.name).join(" "), `# users=${sessions.length}`, "[SIMULATION] Session fixture only; no live login database was queried."]);
+
+    const rows = [];
+    const eventSelectors = flags.has("-b") || flags.has("-r") || flags.has("-d");
+    const sessionSelectors = flags.has("-m") || flags.has("-u") || flags.has("-T");
+    const eventOnly = eventSelectors && !sessionSelectors && !flags.has("-a");
+
+    // -b/-r/-d select system events; combining them must not implicitly append active users.
+    if (flags.has("-a") || flags.has("-b")) rows.push("system boot  2026-11-18 06:16");
+    if (flags.has("-a") || flags.has("-r")) rows.push("run-level 5  2026-11-18 06:16");
+    if (flags.has("-a") || flags.has("-d")) rows.push("LOGIN      tty1     2026-11-18 06:16  dead process (sample)");
+    if (eventOnly) return ok(rows.concat("[SIMULATION] Session fixture only; no live login database was queried."));
+
+    let selected = sessions;
+    if (flags.has("-m")) selected = sessions.slice(0, 1); // current terminal fixture
+    if (flags.has("-H")) rows.unshift("NAME     LINE     TIME                 IDLE  PID  COMMENT");
+    selected.forEach(row => {
+      const showIdle = flags.has("-u") || flags.has("-a");
+      const idle = showIdle ? row.idle.padEnd(5) : "";
+      const pid = showIdle ? String(row.pid).padEnd(5) : "";
+      const terminalState = flags.has("-T") || flags.has("-a") ? `${row.state} ` : "";
+      rows.push(`${terminalState}${row.name.padEnd(8)} ${row.line.padEnd(7)} ${row.time}${showIdle ? ` ${idle} ${pid} (${row.host})` : ` (${row.host})`}`);
+    });
+    return ok(rows.concat("[SIMULATION] Session fixture only; no live login database was queried."));
+  }
+
+  function runDf(rawArgs) {
+    const p = parsedCommand("df", rawArgs);
+    if (p.error) return fail([...p.error, "도움말: help df"]);
+    const { flags, args } = p;
+    // GNU df processes scale options in order; the last scale option wins.
+    const unitOption = p.parsed.options.filter(item => ["-h", "-H", "-k", "-m"].includes(item.flag)).at(-1)?.flag || "-k";
+    const fs = [{ name: "/dev/vda1", type: "ext4", total: 40 * 1024 ** 3, used: 18 * 1024 ** 3, avail: 20 * 1024 ** 3, mounted: "/", inodeTotal: 262144, inodeUsed: 48210 }, { name: "tmpfs", type: "tmpfs", total: 2 * 1024 ** 3, used: 10 * 1024 ** 2, avail: 2038 * 1024 ** 2, mounted: "/run", inodeTotal: 131072, inodeUsed: 220 }];
+    if (args.length && !["/", "/home", "/var", "/run"].includes(args[0])) return fail([`df: '${args[0]}'은 fixture에 없습니다.`]);
+    if (flags.has("-i")) return ok([flags.has("-T") ? "Filesystem       Type   Inodes  IUsed  IFree IUse% Mounted on" : "Filesystem       Inodes  IUsed  IFree IUse% Mounted on", ...fs.map(row => `${row.name.padEnd(16)} ${flags.has("-T") ? row.type.padEnd(6) + " " : ""}${String(row.inodeTotal).padStart(7)} ${String(row.inodeUsed).padStart(6)} ${String(row.inodeTotal-row.inodeUsed).padStart(6)} ${String(Math.round(row.inodeUsed/row.inodeTotal*100)).padStart(4)}% ${row.mounted}`), "[SIMULATION] Inode usage fixture."]);
+    const posixUnit = unitOption === "-h" || unitOption === "-H" ? "Size" : unitOption === "-m" ? "1M-blocks" : "1024-blocks";
+    const header = flags.has("-P")
+      ? `Filesystem  ${flags.has("-T") ? "Type  " : ""}${posixUnit.padEnd(11)} Used  Available  Capacity  Mounted on`
+      : `Filesystem${flags.has("-T") ? "  Type" : ""}  Size  Used  Avail  Use%  Mounted on`;
+    const lines = [header];
+    for (const row of fs) {
+      let total, used, avail;
+      if (unitOption === "-h") { total = humanBytes(row.total, 1024); used = humanBytes(row.used, 1024); avail = humanBytes(row.avail, 1024); }
+      else if (unitOption === "-H") { total = humanBytes(row.total, 1000); used = humanBytes(row.used, 1000); avail = humanBytes(row.avail, 1000); }
+      else {
+        const divisor = unitOption === "-m" ? 1024 ** 2 : 1024;
+        total = Math.floor(row.total / divisor).toLocaleString("en-US"); used = Math.floor(row.used / divisor).toLocaleString("en-US"); avail = Math.floor(row.avail / divisor).toLocaleString("en-US");
+      }
+      const percent = `${Math.round(row.used / row.total * 100)}%`;
+      lines.push(flags.has("-P")
+        ? `${row.name.padEnd(12)} ${flags.has("-T") ? row.type.padEnd(6) + " " : ""}${total.padStart(11)} ${used.padStart(6)} ${avail.padStart(10)} ${percent.padStart(8)} ${row.mounted}`
+        : `${row.name.padEnd(12)} ${flags.has("-T") ? row.type.padEnd(6) : ""} ${total.padStart(7)} ${used.padStart(6)} ${avail.padStart(7)} ${percent.padStart(5)} ${row.mounted}`);
+    }
+    lines.push(`Unit: ${unitOption === "-h" ? "1024-based human-readable" : unitOption === "-H" ? "1000-based SI" : unitOption === "-m" ? "1 MiB blocks" : "1 KiB blocks"} (last scale option wins).`);
+    return ok(lines.concat("[SIMULATION] Static filesystem capacity fixture."));
+  }
+
+  function runFree(rawArgs) {
+    const p = parsedCommand("free", rawArgs);
+    if (p.error) return fail([...p.error, "도움말: help free"]);
+    const { flags } = p;
+    const unitFlags = ["-b", "-k", "-m", "-g", "-h"].filter(flag => flags.has(flag));
+    if (unitFlags.length > 1) return fail([`free: 단위 옵션은 하나만 선택하세요: ${unitFlags.join(", ")}`]);
+    const total = 8 * 1024 * 1024, used = 3.1 * 1024 * 1024, free = 2.9 * 1024 * 1024;
+    const buffers = 0.4 * 1024 * 1024, cache = 1.6 * 1024 * 1024, shared = 0.2 * 1024 * 1024, available = 4.2 * 1024 * 1024;
+    const unit = flags.has("-b") ? 1 / 1024 : flags.has("-m") ? 1024 : flags.has("-g") ? 1024 * 1024 : flags.has("-h") ? null : 1;
+    const format = value => unit === null ? humanBytes(value * 1024, 1024) : String(Math.round(value / unit));
+    const headings = flags.has("-w") ? "total used free shared buffers cache available" : "total used free shared buff/cache available";
+    const lines = [`              ${headings}`, `Mem:      ${format(total)} ${format(used)} ${format(free)} ${format(shared)} ${flags.has("-w") ? `${format(buffers)} ${format(cache)}` : format(buffers + cache)} ${format(available)}`, `Swap:     ${format(2 * 1024 * 1024)} 0 ${format(2 * 1024 * 1024)}`];
+    if (flags.has("-l")) lines.push(`Low:      ${format(512 * 1024)} ${format(128 * 1024)} ${format(384 * 1024)}`, `High:     ${format(0)} ${format(0)} ${format(0)}`);
+    if (flags.has("-t")) lines.push(`Total:    ${format(10 * 1024 * 1024)} ${format(3.1 * 1024 * 1024)} ${format(6.9 * 1024 * 1024)}`);
+    lines.push(`Unit: ${flags.has("-b") ? "bytes" : flags.has("-k") ? "KiB" : flags.has("-m") ? "MiB" : flags.has("-g") ? "GiB" : flags.has("-h") ? "human-readable" : "KiB"}.`);
+    return ok(lines.concat("[SIMULATION] Static memory fixture; no host memory was queried."));
+  }
+
+  function runUptime(rawArgs) {
+    const p = parsedCommand("uptime", rawArgs);
+    if (p.error) return fail([...p.error, "도움말: help uptime"]);
+    // procps-ng handles -s immediately; when both are present, since output takes precedence.
+    if (p.flags.has("-s")) return ok(["2026-11-18 06:16:00 (synthetic boot time)"]);
+    if (p.flags.has("-p")) return ok(["up 12 days, 3 hours, 14 minutes"]);
+    return ok(["09:30:00 up 12 days, 3:14, 2 users, load average: 0.08, 0.12, 0.10 (SIMULATION)"]);
+  }
+
+  function runShell(command, rawArgs, white) {
+    const p = parsedCommand(command, rawArgs);
+    if (p.error) return fail([...p.error, `도움말: help ${command}`]);
+    const { args, flags, options } = p;
+    const user = white ? "analyst" : "learner";
+    if (command === "pwd") return ok([state.cwd, `Path mode: ${flags.has("-P") ? "physical" : "logical"}; this fixture has no symbolic links.`]);
+    if (command === "whoami") return ok([user]);
+    if (command === "hostname") {
+      if (flags.has("-s")) return ok(["training-target"]);
+      if (flags.has("-f")) return ok(["training-target.local"]);
+      if (flags.has("-i")) return ok([LAB_IP]);
+      if (flags.has("-I")) return ok(["192.0.2.25 2001:db8::25"]);
+      return ok(["training-target"]);
+    }
+    if (command === "uname") {
+      const fields = { s: "Linux", n: "training-target", r: "6.8.0-hackhub", v: "#1 SMP PREEMPT_DYNAMIC", m: "x86_64", p: "x86_64", i: "generic", o: "GNU/Linux" };
+      if (flags.has("-a")) return ok([[fields.s, fields.n, fields.r, fields.v, fields.m, fields.p, fields.i, fields.o].join(" "), "[SIMULATION] uname values are fixed training metadata."]);
+      const selected = Object.entries(fields).filter(([key]) => flags.has(`-${key}`)).map(([, value]) => value);
+      return ok([selected.join(" ") || fields.s]);
+    }
+    if (command === "id") {
+      const username = user, uid = white ? 1001 : 1002, gid = 1001, groups = [1001, 27];
+      const selectors = ["-u", "-g", "-G"].filter(flag => flags.has(flag));
+      if (flags.has("-n") && flags.has("-r")) return fail(["id: -n/--name과 -r/--real은 동시에 사용할 수 없습니다."]);
+      if ((flags.has("-n") || flags.has("-r")) && !selectors.length) return fail(["id: -n 또는 -r은 -u, -g, -G 중 하나와 함께 사용해야 합니다."]);
+      if (selectors.length) {
+        const out = [];
+        if (flags.has("-u")) out.push(flags.has("-n") ? username : String(uid));
+        if (flags.has("-g")) out.push(flags.has("-n") ? "lab" : String(gid));
+        if (flags.has("-G")) out.push(flags.has("-n") ? "lab sudo-sim" : groups.join(" "));
+        return ok([out.join(" ")]);
+      }
+      return ok([`uid=${uid}(${username}) gid=${gid}(lab) groups=${gid}(lab),27(sudo-sim)`]);
+    }
+    if (command === "history") {
+      if (flags.has("-c")) { state.history = []; state.historyCursor = 0; return ok(["History list cleared for this browser session."]); }
+      if (options["-d"] !== undefined) {
+        const index = Number(options["-d"]) - 1;
+        if (!Number.isInteger(index) || index < 0 || index >= state.history.length) return fail(["history: -d OFFSET는 현재 목록의 1부터 시작하는 유효 번호여야 합니다."]);
+        state.history.splice(index, 1); return ok([`Deleted history entry ${index + 1}.`]);
+      }
+      if (options["-s"] !== undefined) { state.history.push(String(options["-s"])); return ok(["Added one in-memory history entry."]); }
+      if (options["-p"] !== undefined) {
+        const value = String(options["-p"]);
+        return ok([value === "!!" ? (state.history.at(-2) || "No previous command") : value]);
+      }
+      if (flags.has("-a") || flags.has("-n") || flags.has("-r") || flags.has("-w")) return ok(["History file I/O is not available in this browser. The session-only history list remains unchanged."]);
+      return ok(state.history.map((line, index) => `${String(index + 1).padStart(4, " ")}  ${line}`).concat(state.history.length ? [] : ["(명령 기록이 없습니다.)"]));
+    }
+    if (command === "cd") {
+      const target = args[0] || (white ? "/home/analyst" : "/home/learner");
+      if (target === "-") {
+        if (!state.previousCwd) return fail(["cd: 이전 디렉터리 기록이 없습니다."]);
+        const current = state.cwd; state.cwd = state.previousCwd; state.previousCwd = current; return ok([state.cwd]);
+      }
+      const next = normalizeVirtualPath(target);
+      if (!Object.prototype.hasOwnProperty.call(VIRTUAL_DIRS, next)) return fail([`cd: ${target}: 가상 디렉터리를 찾을 수 없습니다.`]);
+      state.previousCwd = state.cwd; state.cwd = next; return ok([]);
+    }
+    if (command === "ls" || command === "tree") {
+      const target = normalizeVirtualPath(args[0] || state.cwd);
+      if (!VIRTUAL_DIRS[target]) return fail([`${command}: ${target}: 가상 디렉터리를 찾을 수 없습니다.`]);
+      const hidden = flags.has("-a");
+      if (command === "ls") {
+        const walk = path => {
+          const entries = listVirtualDir(path, hidden) || [];
+          const rows = [];
+          if (flags.has("-l")) {
+            rows.push(`total ${entries.length}`);
+            entries.forEach(name => {
+              const size = name.endsWith("/") ? 4096 : 512;
+              rows.push(`${name.endsWith("/") ? "drwxr-xr-x" : "-rw-r--r--"} 1 ${user} lab ${flags.has("-h") ? humanBytes(size) : size} Nov 30 09:00 ${name}`);
+            });
+          } else rows.push(entries.join("  ") || "(empty)");
+          if (flags.has("-R")) {
+            for (const entry of entries.filter(item => item.endsWith("/"))) {
+              const child = normalizeVirtualPath(entry, path);
+              if (VIRTUAL_DIRS[child]) rows.push(`${child}:`, ...walk(child));
+            }
+          }
+          return rows;
+        };
+        return ok([`${target}:`, ...walk(target)]);
+      }
+      const depthLimit = Number(options["-L"] || 3);
+      if (!Number.isInteger(depthLimit) || depthLimit < 1 || depthLimit > 4) return fail(["tree: -L은 1~4 정수여야 합니다."]);
+      const rows = [target];
+      function walk(path, depth) {
+        if (depth >= depthLimit) return;
+        const entries = listVirtualDir(path, hidden) || [];
+        entries.forEach((entry, index) => {
+          const last = index === entries.length - 1;
+          rows.push(`${"  ".repeat(depth + 1)}${last ? "└── " : "├── "}${entry}`);
+          if (entry.endsWith("/")) walk(normalizeVirtualPath(entry, path), depth + 1);
+        });
+      }
+      walk(target, 0); return ok(rows);
+    }
+    if (["cat", "head", "tail"].includes(command)) {
+      const pathArg = args.find(item => item.startsWith("/")) || args[0];
+      if (!pathArg) return fail([`${command}: 파일 경로가 필요합니다.`]);
+      const path = normalizeVirtualPath(pathArg);
+      const content = virtualFileContents(path);
+      if (content === null) return fail([`${command}: ${pathArg}: 가상 파일을 찾을 수 없습니다.`]);
+      let rows = content.replace(/\n$/, "").split("\n");
+      if (["head", "tail"].includes(command)) {
+        const n = Number(options["-n"] === undefined ? 10 : options["-n"]);
+        if (!Number.isInteger(n) || n < 0 || n > 1000) return fail([`${command}: -n은 0~1000 정수여야 합니다.`]);
+        rows = command === "head" ? rows.slice(0, n) : rows.slice(Math.max(0, rows.length - n));
+      }
+      if (command === "cat") {
+        if (flags.has("-b")) { let index = 0; rows = rows.map(line => line.length ? `${String(++index).padStart(6)}\t${line}` : line); }
+        else if (flags.has("-n")) rows = rows.map((line, index) => `${String(index + 1).padStart(6)}\t${line}`);
+        if (flags.has("-A")) rows = rows.map(line => `${line.replace(/\t/g, "^I")}$`);
+      }
+      return ok(rows);
+    }
+    if (command === "date") {
+      if (flags.has("-s")) return fail(["date -s: 시스템 시각 변경은 HACKHUB의 읽기 전용 환경에서 비활성화되어 있습니다."]);
+      const fmtToken = args.find(item => item.startsWith("+") && item.length > 1);
+      const utc = flags.has("-u");
+      const parseTrainingDate = raw => {
+        const value = String(raw).trim().toLowerCase();
+        if (value === "yesterday" || value === "tomorrow") {
+          const parsed = new Date(DOC_DATE.getTime());
+          parsed.setUTCDate(parsed.getUTCDate() + (value === "yesterday" ? -1 : 1));
+          return parsed;
+        }
+        const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+        if (!match) return null;
+        const [, yearText, monthText, dayText] = match;
+        const year = Number(yearText), month = Number(monthText), day = Number(dayText);
+        const check = new Date(Date.UTC(year, month - 1, day));
+        if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return null;
+        return new Date(Date.UTC(year, month - 1, day, 0, 0) - (utc ? 0 : 9 * 3600000));
+      };
+      const renderDate = dateValue => {
+        const local = new Date(dateValue.getTime() + (utc ? 0 : 9 * 3600000));
+        const pad = n => String(n).padStart(2, "0");
+        const year = local.getUTCFullYear(), month = local.getUTCMonth(), day = local.getUTCDate();
+        const shortDays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        const longDays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+        const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        if (flags.has("-I")) return `${year}-${pad(month + 1)}-${pad(day)}`;
+        if (flags.has("-R")) return `${shortDays[local.getUTCDay()]}, ${pad(day)} ${months[month]} ${year} ${pad(local.getUTCHours())}:${pad(local.getUTCMinutes())}:${pad(local.getUTCSeconds())} ${utc ? "+0000" : "+0900"}`;
+        if (fmtToken) {
+          const replacements = { Y: String(year), y: String(year).slice(-2), m: pad(month + 1), d: pad(day), H: pad(local.getUTCHours()), M: pad(local.getUTCMinutes()), S: pad(local.getUTCSeconds()), F: `${year}-${pad(month + 1)}-${pad(day)}`, T: `${pad(local.getUTCHours())}:${pad(local.getUTCMinutes())}:${pad(local.getUTCSeconds())}`, R: `${pad(local.getUTCHours())}:${pad(local.getUTCMinutes())}`, A: longDays[local.getUTCDay()], a: shortDays[local.getUTCDay()], b: months[month], Z: utc ? "UTC" : "KST", z: utc ? "+0000" : "+0900", "%": "%" };
+          return fmtToken.slice(1).replace(/%([YymdHMSFTRAabZz%])/g, (_, code) => replacements[code] ?? `%${code}`);
+        }
+        return `${shortDays[local.getUTCDay()]} ${months[month]} ${pad(day)} ${pad(local.getUTCHours())}:${pad(local.getUTCMinutes())}:${pad(local.getUTCSeconds())} ${utc ? "UTC" : "KST"} ${year}`;
+      };
+      let date = new Date(DOC_DATE.getTime());
+      if (options["-d"]) {
+        const parsed = parseTrainingDate(options["-d"]);
+        if (!parsed) return fail([`date: 이 가상 엔진에서 지원하지 않는 -d 날짜 '${options["-d"]}'. 지원: yesterday, tomorrow, YYYY-MM-DD`]);
+        date = parsed;
+      }
+      if (options["-r"]) {
+        const path = normalizeVirtualPath(options["-r"]);
+        if (!virtualFileContents(path)) return fail([`date: ${options["-r"]}: 가상 파일이 없습니다.`]);
+        date = new Date(Date.UTC(2026, 10, 30, 0, 12));
+      }
+      if (flags.has("-f")) {
+        const path = normalizeVirtualPath(options["-f"]);
+        const content = virtualFileContents(path);
+        if (!content) return fail([`date: ${options["-f"]}: 가상 날짜 파일이 없습니다.`]);
+        const values = content.split("\n").map(line => line.trim()).filter(Boolean);
+        const dates = [];
+        for (const value of values) {
+          const parsed = parseTrainingDate(value);
+          if (!parsed) return fail([`date: ${options["-f"]}: 잘못된 날짜 '${value}'`]);
+          dates.push(renderDate(parsed));
+        }
+        return ok(dates);
+      }
+      return ok([renderDate(date)]);
+    }
+    if (command === "echo") return ok([args.join(" ")]);
+    return null;
+  }
+
+
+  function runWebObservation(command, rawArgs) {
+    const p = parsedCommand(command, rawArgs);
+    if (p.error) return fail([...p.error, `도움말: help ${command}`]);
+    const { args, flags } = p;
+    const host = args.find(item => !item.startsWith("-")) || LAB_HOST;
+    if (!VALID_HOSTS.has(host)) return fail([`${command}: '${host}'은 이 브라우저의 로컬 웹 fixture에 없습니다.`]);
+    const sections = command === "fingerprint"
+      ? { headers: ["Server header: nginx (sample)", "Framework header: not disclosed", "X-Powered-By: absent"], tls: ["TLS: 1.2 / 1.3 enabled · certificate fixture present"] }
+      : { headers: ["Server: nginx (sample)", "X-Frame-Options: MISSING", "Content-Security-Policy: MISSING", "X-Content-Type-Options: nosniff"], tls: ["TLS: 1.2 / 1.3 enabled · HSTS missing (fixture)"], cookies: ["Set-Cookie: session=REDACTED; Secure; HttpOnly; SameSite=Lax"] };
+    if (flags.has("--summary")) return ok([`[${command.toUpperCase()} SUMMARY] ${host}`, "Web: nginx · TLS: enabled · CSP missing · cookies Secure/HttpOnly (sample)", "Only stored fixture observations are summarized."]);
+    const selected = Object.keys(sections).filter(key => flags.has(`--${key}`));
+    const requested = selected.length ? selected : Object.keys(sections);
+    const lines = [`[${command.toUpperCase()}] ${host} (LOCAL FIXTURE)`];
+    requested.forEach(key => lines.push(...sections[key]));
+    lines.push("No remote fingerprinting request or HTTP/TLS connection was made.");
+    return ok(lines);
+  }
+
+  // The command list distinguishes supported native-style commands from HACKHUB built-ins.
+  function runV11(raw, white) {
+    if (/(^|\s)(?:\||&&|\|\||;|>|<)(?:\s|$)/.test(String(raw))) return fail(["이 가상 터미널은 파이프·명령 연결·입출력 리디렉션을 실행하지 않습니다.", "명령 하나씩 입력하세요."]);
+    const tokens = tokenize(raw);
+    const command = (tokens[0] || "").toLowerCase();
+    const rawArgs = tokens.slice(1);
+    if (!command || ["help", "man", "clear"].includes(command)) return null;
+    if (rawArgs.includes("--help") || (command === "nmap" && rawArgs.includes("-h"))) return ok(formatCommandHelp(command));
+    if (command === "ip") return runIp(rawArgs, white);
+    if (command === "nmap") return runNmap(rawArgs, white);
+    if (command === "ss" || command === "netstat") return runSockets(command, rawArgs);
+    if (command === "ping") return runPing(rawArgs);
+    if (command === "traceroute") return runTraceroute(rawArgs);
+    if (command === "dig") return runDig(rawArgs);
+    if (command === "host" || command === "nslookup") return runHostOrNslookup(command, rawArgs);
+    if (command === "whois") return runWhois(rawArgs);
+    if (command === "curl") return runCurl(rawArgs);
+    if (command === "fingerprint" || command === "webobserve") return runWebObservation(command, rawArgs);
+    if (command === "journalctl") return runJournalctl(rawArgs);
+    if (command === "grep") return runGrep(rawArgs);
+    if (command === "ufw") return runUfw(rawArgs);
+    if (command === "iptables") return runIptables(rawArgs);
+    if (command === "ps") return runPs(rawArgs);
+    if (command === "lsof") return runLsof(rawArgs);
+    if (command === "systemctl") return runSystemctl(rawArgs);
+    if (command === "last") return runLast(rawArgs);
+    if (command === "who") return runWho(rawArgs);
+    if (command === "df") return runDf(rawArgs);
+    if (command === "free") return runFree(rawArgs);
+    if (command === "uptime") return runUptime(rawArgs);
+    if (["pwd", "whoami", "hostname", "uname", "id", "history", "cd", "ls", "tree", "cat", "head", "tail", "date", "echo"].includes(command)) return runShell(command, rawArgs, white);
+    return null;
+  }
+
+  runSimulatedCommandCore = function (raw, white) {
+    const handled = runV11(raw, white);
+    return handled === null ? originalCore(raw, white) : handled;
+  };
+
+  // Add more accurate shell builtin descriptions and command identity to the existing catalog.
+  const shellWhite = COMMANDS_WHITE;
+  shellWhite.forEach(item => {
+    if (item.name === "history") item.desc = "현재 브라우저 세션 명령 기록 표시/관리";
+    if (item.name === "date") item.desc = "고정된 훈련 시계의 읽기 전용 표시";
+  });
+
+  // Reset newly added state when switching learning paths.
+  const oldResetAssessment = resetAssessment;
+  resetAssessment = function () {
+    oldResetAssessment();
+    state.previousCwd = null;
+    state.assessmentParts = {
+      web: new Set(), tls: new Set(), access: new Set(), input: new Set(), api: new Set(),
+      evidence: new Map(), findings: new Map(), remediation: new Map(), retests: new Map()
+    };
+  };
+  oldResetAssessment();
+
+  // Update the shell prompt after cd and add local state fields for report generation.
+  if (!state.assessmentParts) state.assessmentParts = { web: new Set(), tls: new Set(), access: new Set(), input: new Set(), api: new Set(), evidence: new Map(), findings: new Map(), remediation: new Map(), retests: new Map() };
+
+  console.info("HACKHUB LAB v11 command engine loaded: static fixtures only.");
+})();
+})();
