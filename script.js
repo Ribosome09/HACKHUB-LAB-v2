@@ -998,3 +998,1296 @@ function runSimulatedCommandCore(raw, white) {
   const command = (tokens[0] || "").toLowerCase();
   const rawArgs = tokens.slice(1);
   const ok = lines => ({ lines, error: false });
+  const fail = lines => ({ lines, error: true });
+  if (!command) return ok([""]);
+  if (command === "help" || command === "man") {
+    const requested = (rawArgs[0] || "").toLowerCase();
+    return ok(requested ? formatCommandHelp(requested) : buildHelp(white));
+  }
+  if (command === "nmap" && rawArgs.length === 0) return ok(formatCommandHelp("nmap"));
+  if (rawArgs.includes("--help") || (command === "nmap" && rawArgs.includes("-h")) || (command === "curl" && rawArgs.includes("-h"))) return ok(formatCommandHelp(command));
+  if (command === "clear") { const term = document.getElementById("term"); if (term) term.textContent = ""; return ok(["터미널 화면을 지웠습니다."]); }
+
+  const parsed = parseCommandOptions(command, rawArgs);
+  if (parsed.errors.length) return fail([...parsed.errors, `도움말: help ${command}`, "Tab 키를 누르면 해당 명령의 옵션 후보를 확인할 수 있습니다."]);
+  const args = parsed.positionals;
+  const options = parsed.values;
+  const flags = new Set(parsed.options.map(item => item.flag));
+
+  const shellResult = shellBuiltin(command, rawArgs, parsed, white);
+  if (shellResult) return shellResult;
+
+  // ip 명령: [OPTIONS] OBJECT [COMMAND]
+  if (command === "ip") {
+    if (flags.has("-V")) return ok(["ip utility, iproute2 (HACKHUB sample build)"]);
+    const objectAliases = { a: "address", addr: "address", address: "address", l: "link", link: "link", r: "route", route: "route", n: "neigh", neigh: "neigh", neighbor: "neigh", monitor: "monitor" };
+    const objectIndex = args.findIndex(token => Object.prototype.hasOwnProperty.call(objectAliases, token.toLowerCase()));
+    if (objectIndex < 0) return fail(["ip [ OPTIONS ] OBJECT { COMMAND | help }", "a / addr / address: address 객체 별칭입니다. -a / --all은 별도의 전역 옵션입니다.", "-p 옵션: -j/--json과 함께 사용하면 JSON을 읽기 좋게 표시합니다.", "예시: ip a", "예시: ip -j -p a", "예시: ip -4 addr show", "예시: ip -a addr show"]);
+    const object = objectAliases[args[objectIndex].toLowerCase()];
+    const action = (args[objectIndex + 1] || "show").toLowerCase();
+    if (object === "route") return ok(["default via 192.0.2.1 dev eth0", "192.0.2.0/24 dev eth0 proto kernel scope link", `# ip route ${action} (SIMULATION)`, `OPTIONS: ${getOptionSummary(parsed)}`]);
+    if (object === "link") {
+      const linkRows = ["1: lo: <LOOPBACK,UP> mtu 65536 state UNKNOWN", "2: eth0: <BROADCAST,MULTICAST,UP> mtu 1500 state UP"];
+      if (flags.has("-a") || flags.has("-s") || flags.has("-d")) linkRows.push("3: wlan0: <BROADCAST,MULTICAST> state DOWN");
+      if (flags.has("-s")) linkRows.push("    RX: bytes 2457812 packets 18420 errors 0 dropped 0", "    TX: bytes 1984200 packets 16221 errors 0 dropped 0");
+      if (flags.has("-d")) linkRows.push("    link/ether 02:00:00:00:00:10 brd ff:ff:ff:ff:ff:ff");
+      return ok([...linkRows, `# ip link ${action} · ${getOptionSummary(parsed)} · SIMULATION`]);
+    }
+    if (object === "neigh") return ok(["192.0.2.1 dev eth0 lladdr 02:00:00:00:00:01 REACHABLE", "# 가상 neighbor table"]);
+    if (object === "monitor") return ok(["RTNETLINK sample event: eth0 state UP", "# 모니터링은 실시간 연결 없이 정적 예시 1건만 출력"]);
+    if (object === "address") {
+      if (white) state.assessment.networkReviewed = true;
+      const ipv6Only = flags.has("-6");
+      const ipv4Only = flags.has("-4");
+      if (ipv6Only && ipv4Only) return fail(["ip: -4와 -6은 동시에 선택할 수 없습니다."]);
+      const prettyWarning = flags.has("-p") && !flags.has("-j") ? ["주의: ip -p는 -j/--json과 함께 사용할 때 JSON을 보기 좋게 출력합니다."] : [];
+      if (flags.has("-j")) {
+        const ethAddresses = [];
+        if (!ipv6Only) ethAddresses.push({ family: "inet", local: "192.0.2.25", prefixlen: 24 });
+        if (!ipv4Only) ethAddresses.push({ family: "inet6", local: "2001:db8::25", prefixlen: 64 });
+        const jsonData = [
+          { ifname: "lo", operstate: "UNKNOWN", addr_info: [{ family: "inet", local: "127.0.0.1", prefixlen: 8 }] },
+          { ifname: "eth0", operstate: "UP", addr_info: ethAddresses }
+        ];
+        return ok([...prettyWarning, ...(flags.has("-p") ? ["[", ...jsonData.map((item, index) => `  ${JSON.stringify(item)}${index < jsonData.length - 1 ? "," : ""}`), "]"] : [JSON.stringify(jsonData)])]);
+      }
+      const rows = ["IFACE  STATE    ADDRESS", "lo     UNKNOWN  127.0.0.1/8", "eth0   UP       192.0.2.25/24", "eth0   UP       2001:db8::25/64", "wlan0  DOWN     -"];
+      const filtered = rows.filter((line, index) => index === 0 || (!ipv4Only && /:/.test(line) && line.includes("::")) || (!ipv6Only && !line.includes("::")));
+      if (flags.has("-s")) filtered.push("RX: packets 18420  bytes 2457812  errors 0  dropped 0", "TX: packets 16221  bytes 1984200  errors 0  dropped 0");
+      const allNote = flags.has("-a") ? ["[ip -a] 명령을 지원되는 모든 주소 객체에 적용했습니다."] : [];
+      return ok([...allNote, ...prettyWarning, ...filtered, `# ip address ${action} · ${getOptionSummary(parsed)} · SIMULATION`]);
+    }
+  }
+
+  // Nmap: 실제 도구의 옵션 의미를 반영하되, 로컬 합성 데이터만 표시합니다.
+  if (command === "nmap") {
+    if (flags.has("-V")) return ok(["Nmap version 7.99 (HACKHUB SIMULATION BUILD)"]);
+    const target = args[args.length - 1];
+    if (white && !state.assessment.scopeApproved) return fail(["화이트햇 모의해킹 절차에서는 먼저 scope-check --target training-target.local --approval approved를 입력하세요."]);
+    if (target && ![LAB_HOST, "local", "localhost"].includes(target)) return fail([`범위 밖 대상은 허용되지 않습니다: ${target}`, `이 시뮬레이터에서 사용할 수 있는 대상: ${LAB_HOST}`, "실제 네트워크 요청은 수행되지 않습니다."]);
+    if (!target || target.startsWith("-")) return fail([
+      "Nmap: 대상 호스트가 필요합니다.",
+      "사용법: nmap [스캔 유형] [옵션] 대상",
+      "도움말: nmap --help 또는 help nmap",
+      "예시: nmap -O training-target.local",
+      "예시: nmap -sV -p 80 training-target.local"
+    ]);
+    const fixture = [
+      { port: 22, proto: "tcp", state: "open", service: "ssh", version: "OpenSSH 9.2 (sample)", reason: "syn-ack" },
+      { port: 80, proto: "tcp", state: "open", service: "http", version: "nginx 1.24 (sample)", reason: "syn-ack" },
+      { port: 443, proto: "tcp", state: "open", service: "https", version: "nginx 1.24 (sample)", reason: "syn-ack" },
+      { port: 3306, proto: "tcp", state: "filtered", service: "mysql", version: "", reason: "no-response" },
+      { port: 8080, proto: "tcp", state: "closed", service: "http-proxy", version: "", reason: "reset" },
+      { port: 53, proto: "udp", state: "open|filtered", service: "domain", version: "BIND sample", reason: "no-response" }
+    ];
+    const scanTypeFlags = ["-sS", "-sT", "-sU", "-sA", "-sW", "-sM", "-sN", "-sF", "-sX", "-sO"];
+    const activeScanTypes = scanTypeFlags.filter(flag => flags.has(flag));
+    if (activeScanTypes.length > 1) return fail([`스캔 유형을 하나만 선택하세요: ${activeScanTypes.join(", ")}`, "예: -sS 또는 -sT 또는 -sU"]);
+    const selectedScan = activeScanTypes[0] || "default";
+
+    if (flags.has("-sL") || flags.has("-sn")) {
+      const lines = ["Starting Nmap (HACKHUB SIMULATION)", `Nmap report for ${target} (${LAB_IP} sample)`, flags.has("-sL") ? "List scan: target listed; host status was not checked." : "Host discovery sample: host is up.", "Port scan: disabled by -sL/-sn.", "[SIMULATION] 실제 네트워크 패킷은 전송되지 않았습니다."];
+      return ok(lines);
+    }
+
+    const portSpec = flags.has("-p-") ? "1-65535" : options["-p"] || null;
+    const udpMode = selectedScan === "-sU";
+    const protocolMode = selectedScan === "-sO";
+    const protocolFixture = [
+      { number: 1, name: "icmp", state: "supported" },
+      { number: 6, name: "tcp", state: "supported" },
+      { number: 17, name: "udp", state: "supported" },
+      { number: 47, name: "gre", state: "not-observed" }
+    ];
+    if (protocolMode) {
+      let selected = protocolFixture;
+      if (portSpec) {
+        const request = new Set(String(portSpec).split(",").map(x => Number(x.trim())));
+        if ([...request].some(n => !Number.isInteger(n) || n < 0 || n > 255)) return fail(["IP protocol number는 0~255 범위여야 합니다."]);
+        selected = selected.filter(item => request.has(item.number));
+      }
+      const lines = ["Starting Nmap protocol scan (HACKHUB SIMULATION)", `Nmap report for ${target} (${LAB_IP} sample)`, `Options parsed: ${getOptionSummary(parsed)}`, "PROTOCOL  STATE         NAME", ...selected.map(item => `${String(item.number).padEnd(9)} ${item.state.padEnd(13)} ${item.name}`), "[SIMULATION] 합성 프로토콜 목록이며 실제 패킷은 전송되지 않았습니다."];
+      return ok(lines);
+    }
+
+    let selectedPorts;
+    let portSelectionLabel;
+    if (portSpec) {
+      const requested = new Set();
+      const chunks = String(portSpec).split(",");
+      for (const rawChunk of chunks) {
+        const chunk = rawChunk.trim();
+        const protocolPrefix = /^(T|U):/i.exec(chunk);
+        const protocol = protocolPrefix ? (protocolPrefix[1].toUpperCase() === "U" ? "udp" : "tcp") : (udpMode ? "udp" : "tcp");
+        const numberPart = protocolPrefix ? chunk.slice(protocolPrefix[0].length) : chunk;
+        if (/^\d+-\d+$/.test(numberPart)) {
+          const [from, to] = numberPart.split("-").map(Number);
+          if (from < 1 || to > 65535 || from > to || to - from > 65534) return fail([`잘못된 포트 범위: ${chunk}`, "포트는 1~65535 범위의 숫자 또는 시작-끝 형식이어야 합니다."]);
+          fixture.forEach(item => { if (item.proto === protocol && item.port >= from && item.port <= to) requested.add(`${protocol}:${item.port}`); });
+        } else if (/^\d+$/.test(numberPart)) {
+          const value = Number(numberPart);
+          if (value < 1 || value > 65535) return fail([`잘못된 포트 번호: ${chunk}`]);
+          requested.add(`${protocol}:${value}`);
+        } else return fail([`포트 형식을 해석할 수 없습니다: ${chunk}`, "예시: -p 80 또는 -p 22,80,443 또는 -p T:80,U:53"]);
+      }
+      selectedPorts = fixture.filter(item => requested.has(`${item.proto}:${item.port}`));
+      portSelectionLabel = `explicit: ${portSpec}`;
+    } else if (flags.has("-F")) {
+      selectedPorts = fixture.filter(item => (udpMode ? [53].includes(item.port) : [22, 80, 443].includes(item.port)) && item.proto === (udpMode ? "udp" : "tcp"));
+      portSelectionLabel = "fast scan sample (-F)";
+    } else if (flags.has("--top-ports")) {
+      const count = Math.max(1, Math.min(1000, Number(options["--top-ports"] || 100)));
+      selectedPorts = fixture.slice(0, Math.min(fixture.length, count)).filter(item => item.proto === (udpMode ? "udp" : "tcp"));
+      portSelectionLabel = `top ${count} ports (small fixture only)`;
+    } else {
+      // Nmap 기본값은 프로토콜별 가장 흔한 1,000개 포트입니다. 화면에는 소형 훈련 fixture에 있는 행만 표시합니다.
+      selectedPorts = fixture.filter(item => item.proto === (udpMode ? "udp" : "tcp"));
+      portSelectionLabel = "Nmap default: top 1,000 ports (display limited to fixture records)";
+    }
+
+    if (options["--exclude-ports"]) {
+      const excluded = new Set();
+      for (const chunk of String(options["--exclude-ports"]).split(",")) {
+        const trimmed = chunk.trim();
+        if (/^\d+-\d+$/.test(trimmed)) {
+          const [from, to] = trimmed.split("-").map(Number);
+          fixture.forEach(item => { if (item.port >= from && item.port <= to) excluded.add(`${item.proto}:${item.port}`); });
+        } else if (/^\d+$/.test(trimmed)) excluded.add(`${udpMode ? "udp" : "tcp"}:${Number(trimmed)}`);
+        else return fail([`제외 포트 형식 오류: ${trimmed}`]);
+      }
+      selectedPorts = selectedPorts.filter(item => !excluded.has(`${item.proto}:${item.port}`));
+    }
+    if (flags.has("--open")) selectedPorts = selectedPorts.filter(item => item.state === "open" || item.state === "open|filtered");
+    if (flags.has("-r")) selectedPorts.sort((a, b) => a.port - b.port);
+
+    const scanNames = {
+      "-sS": "TCP SYN scan (sample)", "-sT": "TCP connect scan (sample)", "-sU": "UDP scan (sample)",
+      "-sA": "TCP ACK scan result model (sample)", "-sW": "TCP Window scan result model (sample)",
+      "-sM": "TCP Maimon scan result model (sample)", "-sN": "TCP Null scan result model (sample)",
+      "-sF": "TCP FIN scan result model (sample)", "-sX": "TCP Xmas scan result model (sample)"
+    };
+    const scanName = scanNames[selectedScan] || "default TCP port scan (sample)";
+    if (white && (flags.has("-sV") || flags.has("-A")) && (portSpec || flags.has("-F") || flags.has("--top-ports"))) state.assessment.nmapReviewed = true;
+    const versionRequested = flags.has("-sV") || flags.has("-A");
+    const osRequested = flags.has("-O") || flags.has("-A");
+    const address = flags.has("-6") ? "2001:db8::10" : LAB_IP;
+    const lines = [
+      "Starting Nmap (HACKHUB SIMULATION)",
+      `Nmap report for ${target} (${address} sample)`,
+      `Scan type: ${scanName}`,
+      `Options parsed: ${getOptionSummary(parsed)}`,
+      `Port selection: ${portSelectionLabel}`
+    ];
+    if (flags.has("-Pn")) lines.push("Host discovery: skipped by -Pn (sample behavior)");
+    else lines.push("Host discovery: default sample check");
+    if (flags.has("-n")) lines.push("Name resolution: disabled by -n");
+    else if (flags.has("-R")) lines.push(`Name resolution: ${target} → ${address} (sample)`);
+    if (flags.has("-T")) lines.push(`Timing template: T${options["-T"]} (display only; no scan timing is performed)`);
+
+    if (versionRequested) lines.push("PORT     STATE          SERVICE       VERSION");
+    else lines.push("PORT     STATE          SERVICE");
+    if (!selectedPorts.length) lines.push("No matching rows exist in the small training fixture.");
+    selectedPorts.forEach(item => {
+      const row = `${String(item.port).padStart(5)}/${item.proto} ${item.state.padEnd(14)} ${item.service.padEnd(13)}`;
+      lines.push(row + (versionRequested ? (item.version || "(version not identified)") : ""));
+      if (flags.has("--reason")) lines.push(`        reason: ${item.reason} (sample)`);
+    });
+    if (flags.has("-O") || flags.has("-A")) {
+      if (options["--max-os-tries"] !== undefined) lines.push(`OS detection retry limit: ${options["--max-os-tries"]} (sample annotation)`);
+      const hasOpen = selectedPorts.some(item => item.proto === "tcp" && item.state === "open");
+      const hasClosed = selectedPorts.some(item => item.proto === "tcp" && item.state === "closed");
+      lines.push("OS detection: enabled by -O/-A");
+      if (hasOpen && hasClosed) {
+        lines.push("OS guess: Linux-like training image (illustrative sample)");
+        if (flags.has("--osscan-guess") || flags.has("--fuzzy")) lines.push("Additional OS candidates: Linux 6.x-like · confidence 91% (illustrative only)");
+      } else lines.push("OS guess: insufficient open/closed TCP evidence in this selected sample; result is inconclusive.");
+    }
+    if (versionRequested && options["--version-intensity"] !== undefined) lines.push(`Version intensity: ${options["--version-intensity"]} (sample annotation)`);
+    if (versionRequested && flags.has("--version-light")) lines.push("Version intensity profile: light / level 2");
+    if (versionRequested && flags.has("--version-all")) lines.push("Version intensity profile: all probes / level 9 (sample annotation)");
+    if ((flags.has("--version-light") || flags.has("--version-all") || flags.has("--version-intensity")) && !versionRequested) lines.push("Note: version intensity only changes an enabled version scan; add -sV or -A to display version results.");
+    if (flags.has("-A")) {
+      lines.push("NSE summary: safe static training checks only; no NSE scripts are executed.");
+      lines.push("Traceroute summary: 192.0.2.1 → 198.51.100.1 → 192.0.2.10 (sample)");
+    }
+    if (flags.has("--traceroute")) lines.push("TRACEROUTE: 192.0.2.1 → 198.51.100.1 → 192.0.2.10 (documentation ranges)");
+    if (flags.has("--osscan-limit") && osRequested && !selectedPorts.some(item => item.state === "open") || flags.has("--osscan-limit") && osRequested && !selectedPorts.some(item => item.state === "closed")) {
+      lines.push("OS scan limit: skipped; the selected sample lacks both an open and a closed TCP port.");
+    }
+    if (flags.has("--version-trace") && versionRequested) lines.push("Version trace: static service-probe summary (no probes sent).");
+    if (flags.has("--allports") && versionRequested) lines.push("Version detection exclusion policy: all sample ports included.");
+    if (flags.has("--resolve-all")) lines.push(`Resolved aliases: ${target}, ${LAB_HOST} → ${address} (sample)`);
+    if (flags.has("--packet-trace")) lines.push("PACKET TRACE: [SIMULATED] SYN → sample response → no packet was actually transmitted.");
+    if (flags.has("--stats-every")) lines.push(`Scan statistics interval: ${options["--stats-every"]} (one static summary shown)`);
+    if (flags.has("--max-rate") || flags.has("--min-rate") || flags.has("--max-retries") || flags.has("--host-timeout") || flags.has("--scan-delay") || flags.has("--max-scan-delay")) {
+      const perf = ["--min-rate", "--max-rate", "--max-retries", "--host-timeout", "--scan-delay", "--max-scan-delay"].filter(key => options[key] !== undefined).map(key => `${key}=${options[key]}`);
+      lines.push(`Performance parameters (display only): ${perf.join(", ")}`);
+    }
+    if (flags.has("-v") || flags.has("-vv")) lines.push(`Verbose summary: ${selectedPorts.length} fixture row(s) displayed.`);
+    if (flags.has("-d")) lines.push("Debug summary: parser, option selection, and fixture lookup completed.");
+    if (flags.has("-O") && !flags.has("-A")) lines.push("Note: -O enables OS detection; it does not select ports. Nmap's default port scan remains active unless a port selection option changes it.");
+    if (!portSpec && !flags.has("-F") && !flags.has("--top-ports")) lines.push("Default-scan note: Nmap normally selects its most common 1,000 ports; this lab displays only matching fixture rows. Use -p to narrow the sample.");
+    lines.push("[SIMULATION] All rows are local training fixtures. No packets, DNS lookups, or processes were run.");
+    return ok(lines);
+  }
+  if (command === "ss" || command === "netstat") {
+    const sockets = [
+      { proto: "tcp", state: "LISTEN", recv: 0, send: 128, local: "0.0.0.0:22", peer: "0.0.0.0:*", process: "sshd", mem: "skmem:(r0,w128)", timer: "timer:(on,10sec,0)" },
+      { proto: "tcp", state: "LISTEN", recv: 0, send: 511, local: "0.0.0.0:80", peer: "0.0.0.0:*", process: "nginx", mem: "skmem:(r0,w511)", timer: "timer:(on,20sec,0)" },
+      { proto: "tcp", state: "LISTEN", recv: 0, send: 511, local: "0.0.0.0:443", peer: "0.0.0.0:*", process: "nginx", mem: "skmem:(r0,w511)", timer: "timer:(on,20sec,0)" },
+      { proto: "udp", state: "UNCONN", recv: 0, send: 0, local: "127.0.0.1:53", peer: "0.0.0.0:*", process: "dns-cache", mem: "skmem:(r0,w0)", timer: "" },
+      { proto: "tcp", state: "ESTAB", recv: 0, send: 0, local: "192.0.2.25:52144", peer: "192.0.2.10:443", process: "analyst-client", mem: "skmem:(r1024,w4096)", timer: "timer:(keepalive,30sec,0)" },
+      { proto: "tcp", state: "LISTEN", recv: 0, send: 256, local: "[2001:db8::10]:8443", peer: "[::]:*", process: "api-gateway", mem: "skmem:(r0,w256)", timer: "timer:(on,15sec,0)" },
+      { proto: "udp", state: "UNCONN", recv: 0, send: 0, local: "[::1]:5353", peer: "[::]:*", process: "mdns", mem: "skmem:(r0,w0)", timer: "" },
+      { proto: "unix", state: "ESTAB", recv: 0, send: 0, local: "@/run/app.sock", peer: "@/run/worker.sock", process: "app-server", mem: "skmem:(r256,w256)", timer: "" }
+    ];
+    if (command === "netstat" && flags.has("-r")) return ok(["Kernel IP routing table (SIMULATION)", "Destination     Gateway       Genmask         Flags Iface", "default         192.0.2.1     0.0.0.0         UG    eth0", "192.0.2.0       0.0.0.0       255.255.255.0 U     eth0"]);
+    if (command === "netstat" && flags.has("-i")) return ok(["Kernel Interface table (SIMULATION)", "Iface  MTU  RX-OK RX-ERR TX-OK TX-ERR", "lo     65536 1200  0      1200  0", "eth0   1500  18420 0      16221 0"]);
+    if (command === "netstat" && flags.has("-g")) return ok(["IPv4/IPv6 Multicast Group Membership (SIMULATION)", "Interface  RefCnt  Group", "eth0       1       224.0.0.251", "lo         1       ff02::fb"]);
+    if (command === "netstat" && flags.has("-s")) return ok(["Protocol statistics (SIMULATION)", "TCP: active opens 42 · failed attempts 3 · segments received 1820", "UDP: datagrams received 91 · no socket 2 · errors 0"]);
+    let rows = sockets;
+    if (command === "ss") {
+      if (flags.has("-x")) rows = rows.filter(row => row.proto === "unix");
+      else if (!flags.has("-t") && !flags.has("-u") && !flags.has("-w")) rows = rows.filter(row => row.proto !== "unix");
+      if (flags.has("-t") && !flags.has("-u")) rows = rows.filter(row => row.proto === "tcp");
+      if (flags.has("-u") && !flags.has("-t")) rows = rows.filter(row => row.proto === "udp");
+      if (flags.has("-w")) rows = rows.filter(row => row.proto === "raw");
+    } else {
+      if (flags.has("-t") && !flags.has("-u")) rows = rows.filter(row => row.proto === "tcp");
+      if (flags.has("-u") && !flags.has("-t")) rows = rows.filter(row => row.proto === "udp");
+      if (flags.has("-x")) rows = rows.filter(row => row.proto === "unix");
+    }
+    if (flags.has("-l")) rows = rows.filter(row => row.state === "LISTEN" || row.state === "UNCONN");
+    else if (!flags.has("-a")) rows = rows.filter(row => row.state === "ESTAB");
+    if (flags.has("-4")) rows = rows.filter(row => !row.local.includes("::"));
+    if (flags.has("-6")) rows = rows.filter(row => row.local.includes("::"));
+    if (flags.has("-s")) return ok(["Socket summary (SIMULATION)", `TCP: ${sockets.filter(row => row.proto === "tcp").length}`, `UDP: ${sockets.filter(row => row.proto === "udp").length}`, `UNIX: ${sockets.filter(row => row.proto === "unix").length}`, `Displayed with current filter: ${rows.length}`]);
+    const lines = flags.has("-H") ? [] : ["Netid State  Recv-Q Send-Q Local Address:Port       Peer Address:Port"];
+    rows.forEach(row => {
+      const local = flags.has("-r") ? row.local.replace(":22", ":ssh").replace(":80", ":http").replace(":443", ":https") : row.local;
+      const peer = flags.has("-r") ? row.peer.replace(":443", ":https") : row.peer;
+      lines.push(`${row.proto.padEnd(5)} ${row.state.padEnd(6)} ${String(row.recv).padEnd(6)} ${String(row.send).padEnd(6)} ${local.padEnd(24)} ${peer}${flags.has("-p") ? ` users:(("${row.process}"))` : ""}${flags.has("-e") ? ` uid=1001 ino=${5200 + rows.indexOf(row)}` : ""}`);
+      if (flags.has("-m")) lines.push(`      ${row.mem}`);
+      if (flags.has("-o")) lines.push(`      ${row.timer || "timer:(off)"}`);
+      if (flags.has("-i")) lines.push("      cubic wscale:7,7 rto:204 rtt:0.5/0.1 (sample metrics)");
+    });
+    if (command === "netstat" && flags.has("-c")) lines.push("Continuous refresh requested; one static frame only (no live polling).");
+    if (command === "netstat" && flags.has("-e")) lines.push("Extended user / inode columns enabled (sample).");
+    if (command === "netstat" && flags.has("-W")) lines.push("Wide output mode enabled (sample).");
+    if (flags.has("-O")) lines.push("One-line output mode enabled (sample).");
+    if (!rows.length) lines.push("(no sockets match the selected filters)");
+    lines.push(`# ${command} ${getOptionSummary(parsed)} · 가상 소켓 목록`);
+    return ok(lines);
+  }
+  if (command === "ping") {
+    const target = args[0] || LAB_HOST;
+    if (![LAB_HOST, "local", "localhost"].includes(target)) return fail([`범위 밖 대상은 허용되지 않습니다: ${target}`, "이 명령은 training-target.local의 가상 데이터만 지원합니다."]);
+    const count = Math.max(1, Math.min(10, Number(options["-c"] || 4)));
+    const size = Number(options["-s"] || 56);
+    const interval = options["-i"] || "1";
+    const family = flags.has("-6") ? "IPv6" : "IPv4";
+    const address = flags.has("-6") ? "2001:db8::10" : LAB_IP;
+    const displayHost = flags.has("-n") ? address : `${target} (${address})`;
+    const packets = Array.from({ length: count }, (_, i) => `64 bytes from ${address}: icmp_seq=${i + 1} ttl=64 time=${(1 + (i % 4) * 0.1).toFixed(1)} ms`);
+    const summary = `--- ${displayHost} ping statistics ---\n${count} packets transmitted, ${count} received, 0% packet loss`;
+    const lines = [`PING ${displayHost} (${family}, ${size} data bytes) (SIMULATION)`];
+    if (!flags.has("-q")) lines.push(...(flags.has("-D") ? packets.map((line, i) => `[${1732950000 + i}] ${line}`) : packets));
+    if (flags.has("-O")) lines.push("No outstanding unanswered echo replies in this sample.");
+    lines.push(summary, `interval=${interval}s · timeout=${options["-W"] || "default"}s · total timeout=${options["-w"] || "default"}s`);
+    if (flags.has("-v")) lines.push(`Verbose: family=${family} · count=${count} · payload=${size} bytes`);
+    if (flags.has("-q")) lines.push("Quiet mode: per-packet lines omitted.");
+    return ok(lines);
+  }
+  if (command === "traceroute") {
+    const target = args[0] || LAB_HOST;
+    if (![LAB_HOST, "local", "localhost"].includes(target)) return fail([`범위 밖 대상은 허용되지 않습니다: ${target}`]);
+    const maxHops = Math.max(1, Math.min(5, Number(options["-m"] || 3)));
+    const probes = Math.max(1, Math.min(3, Number(options["-q"] || 1)));
+    const ipv6 = flags.has("-6");
+    const hops = ipv6 ? ["2001:db8:1::1", "2001:db8:2::1", "2001:db8::10", "2001:db8:3::1", "2001:db8:4::1"] : ["192.0.2.1", "198.51.100.1", LAB_IP, "198.51.100.2", "192.0.2.20"];
+    const protocol = flags.has("-I") ? "ICMP" : flags.has("-T") ? "TCP" : flags.has("-U") ? "UDP" : "UDP default";
+    const portText = options["-p"] ? ` · destination port: ${options["-p"]}` : "";
+    const lines = [`traceroute to ${target}, ${maxHops} hops max (SIMULATION)`, `Method: ${protocol} · family: ${ipv6 ? "IPv6" : "IPv4"} · probes per hop: ${probes} · wait: ${options["-w"] || "5"}s${portText}`, ...hops.slice(0, maxHops).map((hop, index) => `${String(index + 1).padStart(2)}  ${flags.has("-n") ? hop : `${hop} (sample)`}  ${(1.2 + index * 1.6).toFixed(1)} ms${probes > 1 ? Array.from({length: probes-1},(_,i)=>`  ${(1.4 + index * 1.5 + i*0.2).toFixed(1)} ms`).join("") : ""}`), "No route probes were sent."];
+    return ok(lines);
+  }
+  if (command === "dig") {
+    let name = options["-q"] || args.find(a => !/^(A|AAAA|MX|NS|TXT|CNAME)$/i.test(a)) || LAB_HOST;
+    let type = String(options["-t"] || args.find(a => /^(A|AAAA|MX|NS|TXT|CNAME)$/i.test(a)) || "A").toUpperCase();
+    if (flags.has("-x")) { type = "PTR"; name = "10.2.0.192.in-addr.arpa"; }
+    const answer = type === "AAAA" ? "2001:db8::10" : type === "MX" ? "10 mail.training-target.local." : type === "NS" ? "ns1.training-target.local." : type === "TXT" ? '"v=spf1 -all"' : type === "CNAME" ? "app.training-target.local." : type === "PTR" ? "training-target.local." : LAB_IP;
+    const server = options["-p"] ? `192.0.2.53#${options["-p"]}` : "192.0.2.53#53";
+    if (flags.has("+short")) return ok([answer, `# ${type} · short output · server ${server} · SAMPLE`]);
+    const lines = [`; <<>> DiG HACKHUB SIMULATION <<>> ${name} ${type}`, `;; SERVER: ${server}`, flags.has("+tcp") ? ";; transport: TCP (sample annotation)" : ";; transport: UDP (sample annotation)"];
+    if (flags.has("+dnssec")) lines.push(";; flags: qr rd ra ad; DNSSEC sample annotation");
+    if (!flags.has("+noall") || flags.has("+answer")) lines.push(";; ANSWER SECTION:", `${name}. 300 IN ${type} ${answer}`);
+    if (!flags.has("+noall")) lines.push(";; Query time: 1 msec (sample)", ";; no real DNS query was sent");
+    if (flags.has("+trace")) lines.push(";; TRACE: root → reserved TLD → training zone (static fixture)");
+    if (flags.has("-4")) lines.push("Address family: IPv4");
+    if (flags.has("-6")) lines.push("Address family: IPv6");
+    return ok(lines);
+  }
+  if (command === "curl") {
+    const isHead = flags.has("-I") || flags.has("--head");
+    const includeHeaders = isHead || flags.has("-i") || flags.has("--include");
+    const method = String(options["-X"] || options["--request"] || (isHead ? "HEAD" : "GET")).toUpperCase();
+    if (!["GET", "HEAD"].includes(method)) return fail(["이 학습 환경은 GET/HEAD 응답만 보여줍니다. 실제 요청·데이터 전송은 수행하지 않습니다."]);
+    const url = args.find(a => /^https?:\/\//i.test(a)) || `https://${LAB_HOST}`;
+    const responseHeaders = ["HTTP/1.1 200 OK", "Server: nginx (sample)", "Content-Type: text/html; charset=utf-8", "X-Content-Type-Options: nosniff", "X-Frame-Options: MISSING", "Content-Security-Policy: MISSING", "Strict-Transport-Security: MISSING"];
+    const lines = [];
+    if (flags.has("-v")) lines.push(`* SIMULATION: ${method} ${url}`, `> User-Agent: ${options["-A"] || options["--user-agent"] || "curl/HACKHUB"}`, ...((options["-H"] || options["--header"]) ? [`> ${options["-H"] || options["--header"]}`] : []), `> connect-timeout: ${options["--connect-timeout"] || "default"}s`, `> max-time: ${options["--max-time"] || "default"}s`, "* No connection was opened.");
+    if (includeHeaders) lines.push(...responseHeaders);
+    if (method !== "HEAD") lines.push("", "<html><body>HACKHUB training sample</body></html>");
+    if (flags.has("-L")) lines.push(`Redirect handling: fixture contains no redirect · max redirects=${options["--max-redirs"] || "default"}`);
+    if (flags.has("-G")) lines.push("GET query mode: URL parameters would be encoded in the query string; no request was sent.");
+    if (flags.has("-S") && flags.has("-s")) lines.push("Show-error mode: transfer errors would remain visible even in silent mode.");
+    if (options["--connect-timeout"] || options["--max-time"] || options["--max-redirs"]) lines.push(`Request limits: connect=${options["--connect-timeout"] || "default"}s · total=${options["--max-time"] || "default"}s · redirects=${options["--max-redirs"] || "default"}`);
+    if (!flags.has("-s")) lines.push(`Transfer summary: method=${method} · response=200 · timeout=${options["--max-time"] || "default"}s`);
+    lines.push("[SIMULATION] No HTTP request was sent.");
+    return ok(lines);
+  }
+  if (command === "journalctl") {
+    let rows = [
+      { text: "Nov 30 09:12:10 app sshd[412]: authentication failure", level: "warning", unit: "sshd", kernel: false },
+      { text: "Nov 30 09:12:14 app nginx[522]: upstream timeout", level: "warning", unit: "nginx", kernel: false },
+      { text: "Nov 30 09:13:02 app kernel: service warning", level: "warning", unit: "kernel", kernel: true },
+      { text: "Nov 30 09:15:21 app systemd[1]: legacy-sync.service state changed", level: "notice", unit: "systemd", kernel: false },
+      { text: "Nov 30 09:18:10 app sshd[412]: Accepted publickey for analyst", level: "info", unit: "sshd", kernel: false }
+    ];
+    const priority = String(options["-p"] || "warning").toLowerCase();
+    const levels = { emerg: 0, alert: 1, crit: 2, err: 3, warning: 4, notice: 5, info: 6, debug: 7 };
+    if (levels[priority] === undefined) return fail([`알 수 없는 priority: ${priority}`, "가능한 값: emerg, alert, crit, err, warning, notice, info, debug"]);
+    rows = rows.filter(row => levels[row.level] <= levels[priority]);
+    if (options["-u"]) rows = rows.filter(row => row.unit === String(options["-u"]).replace(/\.service$/, ""));
+    if (flags.has("-k")) rows = rows.filter(row => row.kernel);
+    if (options["--since"]) {
+      const since = String(options["--since"]).toLowerCase();
+      if (since.includes("09:14")) rows = rows.filter(row => row.text.includes("09:14") || row.text.includes("09:15") || row.text.includes("09:18"));
+      else if (since.includes("09:16")) rows = rows.filter(row => row.text.includes("09:16") || row.text.includes("09:18"));
+      else if (since.includes("1 hour")) rows = rows.filter(row => !row.text.includes("09:12"));
+    }
+    if (options["--until"]) {
+      const until = String(options["--until"]);
+      if (until.includes("09:16")) rows = rows.filter(row => !row.text.includes("09:18"));
+    }
+    if (flags.has("--list-boots")) return ok(["IDX BOOT ID                          FIRST ENTRY                  LAST ENTRY", " 0  TRAINING-BOOT-001                Nov 30 08:00                  Nov 30 09:30"]);
+    if (flags.has("-b")) rows = rows.filter(row => !row.text.includes("09:18"));
+    if (flags.has("-r")) rows.reverse();
+    rows = rows.slice(0, Math.max(1, Math.min(100, Number(options["-n"] || rows.length))));
+    const format = String(options["-o"] || "short");
+    const formatted = rows.map(row => format === "json" ? JSON.stringify({ MESSAGE: row.text, PRIORITY: row.level, UNIT: row.unit }) : format === "cat" ? row.text.split(": ").slice(1).join(": ") : format === "verbose" ? `${row.text}\n    PRIORITY=${row.level} UNIT=${row.unit}` : row.text);
+    return ok([`-- Logs (boot=${options["-b"] || "current"}, priority=${priority}, unit=${options["-u"] || "all"}, since=${options["--since"] || "all"}, until=${options["--until"] || "now"}, output=${format}) SAMPLE --`, ...formatted, ...(flags.has("--no-pager") ? ["Pager: disabled (--no-pager)"] : []), "[SIMULATION] System journal was not queried."]);
+  }
+  if (command === "grep") {
+    const pathArg = args.find(value => value.startsWith("/")) || "/var/log/auth.log";
+    const pattern = args.find(value => value !== pathArg) || "Failed password";
+    const normalizedPath = normalizeVirtualPath(pathArg);
+    let contents = virtualFileContents(normalizedPath);
+    let sourcePrefix = "";
+    if (contents === null && flags.has("-r") && VIRTUAL_DIRS[normalizedPath]) {
+      const paths = Object.keys(VIRTUAL_FILES).filter(path => path.startsWith(normalizedPath.replace(/\/$/, "") + "/"));
+      if (!paths.length) return fail([`grep: ${pathArg}: 검색할 가상 파일이 없습니다.`]);
+      sourcePrefix = paths.map(path => `==> ${path} <==\n${VIRTUAL_FILES[path]}`).join("\n");
+      contents = sourcePrefix;
+    }
+    if (contents === null) return fail([`grep: ${pathArg}: 가상 파일을 찾을 수 없습니다.`]);
+    const sourceRows = contents.replace(/\n$/, "").split("\n");
+    let matcher;
+    try {
+      const expression = flags.has("-F") ? escapeRegExp(pattern) : pattern;
+      matcher = new RegExp(flags.has("-w") ? `\\b(?:${expression})\\b` : expression, `${flags.has("-i") ? "i" : ""}${flags.has("-E") ? "" : ""}`);
+    } catch (error) { return fail([`grep: 정규식 오류: ${error.message}`]); }
+    let indexes = sourceRows.map((row, index) => ({ row, index })).filter(item => matcher.test(item.row));
+    if (flags.has("-v")) indexes = sourceRows.map((row, index) => ({ row, index })).filter(item => !matcher.test(item.row));
+    if (flags.has("-c")) return ok([String(indexes.length)]);
+    if (flags.has("-l")) return ok([indexes.length ? pathArg : "(no matching file)"]);
+    const before = Number(options["-B"] || options["-C"] || 0);
+    const after = Number(options["-A"] || options["-C"] || 0);
+    const included = new Set();
+    indexes.forEach(item => { for (let i = Math.max(0, item.index - before); i <= Math.min(sourceRows.length - 1, item.index + after); i++) included.add(i); });
+    let output = [...included].sort((a,b)=>a-b).map(index => `${flags.has("-n") ? `${index+1}:` : ""}${sourceRows[index]}`);
+    if (flags.has("-o")) output = indexes.map(item => item.row.match(new RegExp(escapeRegExp(pattern), flags.has("-i") ? "ig" : "g")) || []).flat();
+    if (flags.has("--color") || flags.has("--colour")) output = output.map(line => `[MATCH] ${line}`);
+    if (!output.length) output = ["(no matches)"];
+    return ok([...output, `# grep pattern=${pattern} · flags=${getOptionSummary(parsed)} · context -${before}/+${after} · ${pathArg}`]);
+  }
+  if (command === "ufw") {
+    const action = (args[0] || "status").toLowerCase();
+    const sub = args[1] || "";
+    if (["enable", "disable", "reset", "allow", "deny", "reject", "limit", "delete", "insert", "route"].includes(action)) return fail([`ufw ${action}: 실제 방화벽 변경은 비활성화되어 있습니다.`, "조회 예시: ufw status verbose · ufw show added"]);
+    if (action === "version") return ok(["ufw 0.36 (HACKHUB fixture)"]);
+    if (action === "show" && sub === "added") return ok(["Added user rules (SIMULATION):", "ufw allow 80/tcp", "ufw allow 443/tcp"]);
+    if (action !== "status" && action !== "show" && action !== "app") return fail(["조회 전용: ufw status [verbose|numbered], ufw show added, ufw version"]);
+    const lines = ["Status: active (SIMULATION)", "Logging: on (low)", "Default: deny (incoming), allow (outgoing)", "22/tcp ALLOW IN 192.0.2.0/24", "80/tcp ALLOW IN Anywhere", "443/tcp ALLOW IN Anywhere"];
+    if (sub === "numbered") return ok(["Status: active (SIMULATION)", "[ 1] 22/tcp ALLOW IN 192.0.2.0/24", "[ 2] 80/tcp ALLOW IN Anywhere", "[ 3] 443/tcp ALLOW IN Anywhere"]);
+    if (sub === "verbose") lines.splice(2, 0, "Default: deny (incoming), allow (outgoing), disabled (routed)", "New profiles: skip");
+    if (flags.has("--dry-run")) lines.unshift("[DRY RUN] 조회 결과만 표시합니다. 정책 변경은 실행하지 않습니다.");
+    return ok(lines);
+  }
+  if (command === "iptables") {
+    const listing = flags.has("-L") || args[0] === "-L";
+    const rulesMode = flags.has("-S") || args[0] === "-S" || (!listing && !flags.has("-C"));
+    const table = options["-t"] || "filter";
+    const chain = args.find(item => !item.startsWith("-")) || "INPUT";
+    if (args.some(item => !["INPUT", "OUTPUT", "FORWARD", "-L", "-S"].includes(item) && !item.startsWith("-"))) return fail(["iptables는 조회 예시로 -L [CHAIN] 또는 -S [CHAIN]을 지원합니다."]);
+    let rules = [
+      { chain: "INPUT", rule: "ACCEPT tcp -- 0.0.0.0/0 0.0.0.0/0 tcp dpt:443", packets: 1820, bytes: 221000 },
+      { chain: "INPUT", rule: "ACCEPT tcp -- 0.0.0.0/0 0.0.0.0/0 tcp dpt:80", packets: 940, bytes: 107000 },
+      { chain: "OUTPUT", rule: "ACCEPT all -- 0.0.0.0/0 0.0.0.0/0", packets: 1220, bytes: 88000 },
+      { chain: "FORWARD", rule: "DROP all -- 0.0.0.0/0 0.0.0.0/0", packets: 0, bytes: 0 }
+    ];
+    if (args.includes("INPUT") || args.includes("OUTPUT") || args.includes("FORWARD")) rules = rules.filter(row => row.chain === chain);
+    if (rulesMode) return ok([`# table ${table} · rules format`, "-P INPUT DROP", "-P FORWARD DROP", "-P OUTPUT ACCEPT", ...rules.map(row => `-A ${row.chain} ${row.rule}`), "[SIMULATION] Rules are read-only fixture data."]);
+    const lines = [`Chain ${chain} (policy ${chain === "INPUT" || chain === "FORWARD" ? "DROP" : "ACCEPT"})`];
+    if (flags.has("-v")) lines.push(`verbose listing · table=${table} · numeric=${flags.has("-n") ? "yes" : "no"}`);
+    if (flags.has("--line-numbers")) lines.push("num  target  prot opt source        destination");
+    else lines.push("target  prot opt source        destination");
+    rules.forEach((row, index) => lines.push(`${flags.has("--line-numbers") ? `${index+1}    ` : ""}${row.rule}${flags.has("-v") ? `  pkts=${flags.has("-x") ? row.packets : row.packets.toLocaleString()} bytes=${flags.has("-x") ? row.bytes : row.bytes.toLocaleString()}` : ""}${flags.has("-n") ? " (numeric)" : " (name resolution sample)"}`));
+    return ok([...lines, `[SIMULATION] table=${table} · read-only output`]);
+  }
+  if (command === "systemctl") {
+    const action = args[0] || "--failed";
+    const service = args.find(item => item.endsWith(".service")) || args[1] || null;
+    if (["start", "stop", "restart", "reload", "enable", "disable", "mask", "unmask", "kill", "reboot", "poweroff"].includes(action)) return fail([`systemctl ${action}: 서비스 변경·시스템 제어는 비활성화되어 있습니다.`, "조회 예시: systemctl --failed · systemctl status nginx · systemctl is-active nginx"]);
+    if (action === "is-active" || action === "is-failed") {
+      const active = service && /nginx|sshd/.test(service) ? "active" : "failed";
+      return ok([action === "is-active" ? active : (active === "failed" ? "failed" : "inactive")]);
+    }
+    const units = [
+      { name: "nginx.service", load: "loaded", active: "active", sub: "running", desc: "Web server (sample)" },
+      { name: "sshd.service", load: "loaded", active: "active", sub: "running", desc: "Secure shell service (sample)" },
+      { name: "legacy-sync.service", load: "loaded", active: "failed", sub: "failed", desc: "Legacy sync worker (sample)" },
+      { name: "demo.timer", load: "loaded", active: "inactive", sub: "dead", desc: "Training timer (sample)" }
+    ];
+    let rows = units;
+    if (options["--state"]) rows = rows.filter(unit => unit.active === options["--state"]);
+    else if (!flags.has("--all") && action === "--failed") rows = rows.filter(unit => unit.active === "failed");
+    else if (!flags.has("--all") && action !== "status" && action !== "show") rows = rows.filter(unit => unit.active === "active" || unit.active === "failed");
+    if (options["--type"] === "timer") rows = rows.filter(unit => unit.name.endsWith(".timer"));
+    else if (options["--type"] === "service") rows = rows.filter(unit => unit.name.endsWith(".service"));
+    if (service && !["status", "list-units", "list-unit-files", "show"].includes(action)) rows = rows.filter(unit => unit.name.startsWith(service.replace(/\.service$/, "")));
+    if (action === "status") {
+      const unit = units.find(item => item.name.startsWith(String(service || "nginx").replace(/\.service$/, "")));
+      if (!unit) return fail([`Unit ${service} could not be found.`]);
+      return ok([`● ${unit.name} - ${unit.desc}`, `Loaded: ${unit.load}`, `Active: ${unit.active} (${unit.sub})`, "[SIMULATION] status only; no service state was changed."]);
+    }
+    if (action === "show") return ok([`Id=${service || "nginx.service"}`, "LoadState=loaded", "ActiveState=active", "SubState=running", "[SIMULATION]"]);
+    if (action === "list-unit-files") return ok(["UNIT FILE              STATE", "nginx.service          enabled", "sshd.service            enabled", "legacy-sync.service     disabled"]);
+    return ok([`UNIT                  LOAD   ACTIVE   SUB      DESCRIPTION${flags.has("--full") ? " (full names)" : ""}`, ...rows.map(unit => `${unit.name.padEnd(21)} ${unit.load.padEnd(6)} ${unit.active.padEnd(8)} ${unit.sub.padEnd(8)} ${flags.has("--plain") ? unit.name : unit.desc}`), `Display: all=${flags.has("--all")} · pager=${flags.has("--no-pager") ? "off" : "default"}`, rows.length ? "[SIMULATION] filtered unit list" : "(no matching units)"]);
+  }
+  if (command === "last") {
+    let rows = ["labuser  tty1  192.0.2.25  Mon Nov 30 09:18 still logged in (sample)", "analyst  pts/0 192.0.2.30  Mon Nov 30 08:55 - 09:10 (sample)", "reboot   system boot  6.8.0-hackhub Mon Nov 30 08:00 (sample)"];
+    rows = rows.slice(0, Math.max(1, Math.min(20, Number(options["-n"] || 10))));
+    if (flags.has("-x")) rows.push("shutdown system down Mon Nov 30 07:58 (sample)");
+    if (flags.has("-a")) rows = rows.map(row => `${row} · host address shown`);
+    if (flags.has("-w")) rows = rows.map(row => row.replace("Mon Nov 30", "Mon November 30"));
+    if (flags.has("-F")) rows = rows.map(row => `${row} · full-field sample`);
+    return ok(rows);
+  }
+  if (command === "who") {
+    if (flags.has("-b")) return ok(["system boot 2026-11-30 08:00"]);
+    if (flags.has("-r")) return ok(["run-level 5 2026-11-30 08:00"]);
+    const users = [{ name: "labuser", tty: "tty1", time: "2026-11-30 09:18", host: "192.0.2.25", idle: "." }, { name: "analyst", tty: "pts/0", time: "2026-11-30 08:55", host: "192.0.2.30", idle: "00:03" }];
+    if (flags.has("-m")) return ok([`${users[1].name} ${users[1].tty} ${users[1].time} (${users[1].host})`]);
+    if (flags.has("-q")) return ok([users.map(user => user.name).join(" "), `# users=${users.length}`]);
+    let rows = users.map(user => `${user.name} ${user.tty} ${user.time} (${user.host})${flags.has("-u") ? ` idle=${user.idle}` : ""}${flags.has("-T") ? " +" : ""}`);
+    if (flags.has("-d") || flags.has("-a")) rows.push("(dead process) tty7 2026-11-30 08:00 · sample");
+    if (flags.has("-a")) rows.push("system boot 2026-11-30 08:00 · runlevel 5");
+    if (flags.has("-H")) rows.unshift("NAME     LINE   TIME                 HOST");
+    return ok(rows);
+  }
+  if (command === "fail2ban-client") {
+    const action = args[0] || "status";
+    if (action === "ping" && args.length === 1) return ok(["Server replied: pong (SIMULATION)", "[SIMULATION] No Fail2Ban socket was contacted."]);
+    if (action === "version" && args.length === 1) return ok(["Fail2Ban v1.0 (HACKHUB compatibility label)", "[SIMULATION] This is not an installed Fail2Ban version."]);
+    if (action !== "status" || args.length > 2) return fail(["읽기 전용 지원: fail2ban-client status [sshd|nginx-auth] · ping · version", "banip/unbanip/set/reload/start/stop 등 상태 변경 작업은 비활성화되어 있습니다."]);
+    const jail = args[1] || "sshd";
+    const jails = {
+      sshd: { failed: 3, total: 12, banned: 1, ips: "198.51.100.23" },
+      "nginx-auth": { failed: 1, total: 5, banned: 0, ips: "(none)" }
+    };
+    if (!jails[jail]) return fail([`fail2ban-client: 알 수 없는 훈련 jail '${jail}'. 허용: sshd, nginx-auth`]);
+    const item = jails[jail];
+    return ok([`Status: ${jail} (SIMULATION)`, `Currently failed: ${item.failed}`, `Total failed: ${item.total}`, `Currently banned: ${item.banned}`, `Banned IP list: ${item.ips} (documentation-range fixture)`, "[SIMULATION] No Fail2Ban socket or firewall was queried."]);
+  }
+  if (command === "ps") {
+    let rows = [
+      { user: "root", pid: 1, cpu: 0.0, mem: 0.4, tty: "?", stat: "Ss", command: "systemd" },
+      { user: "www-data", pid: 522, cpu: 0.2, mem: 1.8, tty: "?", stat: "S", command: "nginx: worker" },
+      { user: "app", pid: 610, cpu: 0.5, mem: 2.1, tty: "?", stat: "S", command: "app-server" },
+      { user: "analyst", pid: 801, cpu: 0.0, mem: 0.1, tty: "pts/0", stat: "R+", command: "bash (virtual)" }
+    ];
+    const bsdMode = args.some(value => /^[aux]+$/i.test(value) && value.length > 1);
+    const showAll = flags.has("-e") || flags.has("-A") || bsdMode;
+    const includeAnyTty = flags.has("-a") || bsdMode;
+    const includeNoTty = flags.has("-x") || bsdMode || showAll;
+    if (!showAll && !includeAnyTty && !includeNoTty) rows = rows.filter(row => row.tty === "pts/0");
+    else if (!showAll && includeAnyTty && !includeNoTty) rows = rows.filter(row => row.tty !== "?");
+    else if (!showAll && !includeAnyTty && includeNoTty) rows = rows.filter(row => row.tty === "?" || row.tty === "pts/0");
+    if (options["-p"]) rows = rows.filter(row => String(row.pid) === String(options["-p"]));
+    if (options["-u"]) rows = rows.filter(row => row.user === options["-u"]);
+    if (flags.has("-r")) rows = rows.filter(row => row.stat.includes("R"));
+    const sort = options["--sort"];
+    if (sort === "pid") rows.sort((a,b)=>a.pid-b.pid);
+    if (sort === "%cpu") rows.sort((a,b)=>b.cpu-a.cpu);
+    if (sort === "%mem") rows.sort((a,b)=>b.mem-a.mem);
+    const columns = String(options["-o"] || (flags.has("-f") ? "user,pid,tty,stat,comm" : "user,pid,%cpu,%mem,comm")).split(",");
+    const labels = { user:"USER", pid:"PID", tty:"TTY", stat:"STAT", comm:"COMMAND", "%cpu":"%CPU", "%mem":"%MEM" };
+    const header = columns.map(col => (labels[col] || col).padEnd(12)).join("");
+    const output = rows.map(row => columns.map(col => String(col === "comm" ? row.command : row[col] ?? "?").padEnd(12)).join(""));
+    return ok([header, ...output, `Selection: ${showAll ? "all processes" : includeAnyTty ? "terminal-attached processes" : includeNoTty ? "processes incl. no-TTY" : "current terminal"}${bsdMode ? " · BSD aux format" : ""}`, rows.length ? `# ${rows.length} process(es) in virtual process table` : "(no matching processes)"]);
+  }
+  if (command === "lsof") {
+    const rows = [
+      { command: "nginx", pid: 522, user: "www-data", type: "IPv4", proto: "TCP", name: "*:443 (LISTEN)" },
+      { command: "nginx", pid: 522, user: "www-data", type: "IPv4", proto: "TCP", name: "*:80 (LISTEN)" },
+      { command: "sshd", pid: 412, user: "root", type: "IPv4", proto: "TCP", name: "*:22 (LISTEN)" },
+      { command: "dns-cache", pid: 205, user: "system", type: "IPv4", proto: "UDP", name: "127.0.0.1:53" }
+    ];
+    let selected = rows;
+    const selector = parsed.values["-i"];
+    if (typeof selector === "string") {
+      if (/UDP/i.test(selector)) selected = selected.filter(row => row.proto === "UDP");
+      else if (/TCP/i.test(selector)) selected = selected.filter(row => row.proto === "TCP");
+      const port = /:(\d+)/.exec(selector);
+      if (port) selected = selected.filter(row => row.name.includes(`:${port[1]}`));
+    }
+    if (options["-p"]) selected = selected.filter(row => String(row.pid) === String(options["-p"]));
+    if (options["-u"]) selected = selected.filter(row => row.user === options["-u"]);
+    if (options["-c"]) selected = selected.filter(row => row.command === options["-c"]);
+    if (flags.has("-t")) return ok(selected.map(row => String(row.pid)));
+    const lines = ["COMMAND   PID USER      TYPE  PROTO NAME"];
+    selected.forEach(row => lines.push(`${row.command.padEnd(9)} ${String(row.pid).padEnd(3)} ${row.user.padEnd(9)} ${row.type.padEnd(5)} ${row.proto.padEnd(5)} ${row.name}`));
+    if (!selected.length) lines.push("(no matching entries)");
+    lines.push(`# lsof ${getOptionSummary(parsed)} · 가상 소켓 사용 프로세스`);
+    return ok(lines);
+  }
+  if (command === "df") {
+    if (flags.has("-i")) return ok(["Filesystem       Inodes  IUsed  IFree IUse% Mounted on", "/dev/vda1        262144  48210 213934   19% /", "tmpfs            131072    220 130852    1% /run"]);
+    const unit = flags.has("-m") ? "M" : flags.has("-k") ? "K" : flags.has("-H") ? "GB" : flags.has("-h") ? "G" : "blocks";
+    const type = flags.has("-T") ? " ext4" : "";
+    const rows = [
+      ["/dev/vda1", "40", "18", "20", "48%", "/"],
+      ["tmpfs", "2.0", "0.01", "1.99", "1%", "/run"]
+    ];
+    return ok([`Filesystem${type ? "      Type" : ""}      Size Used Avail Use% Mounted on`, ...rows.map(row => `${row[0]}${type ? "          ext4" : ""} ${row[1]}${unit} ${row[2]}${unit} ${row[3]}${unit} ${row[4]} ${row[5]}`), `Units: ${unit} · POSIX format: ${flags.has("-P") ? "on" : "off"}`]);
+  }
+  if (command === "free") {
+    const mode = flags.has("-b") ? "B" : flags.has("-m") ? "MiB" : flags.has("-g") ? "GiB" : "KiB";
+    const scale = flags.has("-b") ? 1024*1024*1024 : flags.has("-m") ? 1024 : flags.has("-g") ? 1 : 1024*1024;
+    const fmt = value => String(Math.round(value*scale*100)/100);
+    const lines = [`              total        used        free      shared  buff/cache   available (${mode})`, `Mem:        ${fmt(8)}       ${fmt(3.1)}       ${fmt(2.9)}       ${fmt(0.2)}       ${fmt(2.0)}       ${fmt(4.2)}`, `Swap:       ${fmt(2)}       ${fmt(0)}       ${fmt(2)}`];
+    if (flags.has("-l")) lines.push(`Low:        ${fmt(0.5)}       ${fmt(0.1)}       ${fmt(0.4)}`);
+    if (flags.has("-t")) lines.push(`Total:      ${fmt(10)}       ${fmt(3.1)}       ${fmt(4.9)}`);
+    if (flags.has("-w")) lines.push("Wide format: buffers and cache are shown as separate columns (sample).");
+    return ok(lines);
+  }
+  if (command === "uptime") {
+    if (flags.has("-s")) return ok(["2026-11-18 06:16:00"]);
+    if (flags.has("-p")) return ok(["up 12 days, 3 hours, 14 minutes"]);
+    return ok(["09:30:00 up 12 days, 3:14, 2 users, load average: 0.08, 0.12, 0.10 (SIMULATION)"]);
+  }
+  if (command === "whois") {
+    const domain = args.find(item => !item.startsWith("-")) || LAB_HOST;
+    const core = [`Domain Name: ${domain}`, "Registrar: TRAINING REGISTRY (SAMPLE)", "Created: 2024-01-01 (sample)", "Updated: 2026-01-01 (sample)", "Status: reserved training record", "Name Server: ns1.training-target.local"];
+    if (flags.has("-I")) return ok(core.slice(0, 3));
+    if (flags.has("-v") || options["-h"] || options["-p"]) core.push(`WHOIS server: ${options["-h"] || "whois.iana.org"}:${options["-p"] || "43"}`, "Referral: none (fixture)");
+    if (flags.has("-H")) core.push("Copyright notice suppressed by -H (sample).");
+    return ok([...core, "# WHOIS fixture; no registry server was contacted."]);
+  }
+  if (command === "host" || command === "nslookup") {
+    const name = args.find(item => !item.startsWith("-")) || LAB_HOST;
+    const type = options["-t"] || options["-type"] || (args.includes("-type=AAAA") ? "AAAA" : "A");
+    const addr = String(type).toUpperCase() === "AAAA" || flags.has("-6") ? "2001:db8::10" : LAB_IP;
+    if (flags.has("-4") && flags.has("-6")) return fail(["IPv4(-4)와 IPv6(-6)은 동시에 사용할 수 없습니다."]);
+    const verbose = flags.has("-a") || flags.has("-debug") || flags.has("-d") || flags.has("-v");
+    const port = options["-port"] || "53";
+    const timeout = options["-timeout"] || options["-W"] || "default";
+    const retries = options["-retry"] || options["-R"] || "default";
+    const transport = flags.has("-vc") ? "TCP" : "UDP";
+    const recursion = (flags.has("-norecurse") || (command === "host" && flags.has("-r"))) ? "disabled" : flags.has("-recurse") ? "enabled" : "default";
+    const rows = [`Name: ${name}`, `Type: ${type}`, `Address: ${addr}`, `DNS server: ${port} (sample)`, `Transport: ${transport}`, `Recursion: ${recursion}`, `Timeout: ${timeout}s · retries: ${retries}`];
+    if (verbose) rows.push("Authoritative: no (sample)", "Query details: static fixture only");
+    return ok([...rows, "DNS response: SAMPLE DATA", "# 실제 DNS 서버에 질의하지 않았습니다."]);
+  }
+  if (command === "fingerprint") {
+    const host = args.find(item => !item.startsWith("-")) || LAB_HOST;
+    if (flags.has("--summary")) return ok([`[FINGERPRINT SUMMARY] ${host}`, "Web: nginx · TLS: enabled · framework: undisclosed"]);
+    const lines = [`[FINGERPRINT] ${host} (SAMPLE)`];
+    if (!flags.size || flags.has("--headers")) lines.push("Server header: nginx (sample)", "Framework header: not disclosed", "X-Powered-By: absent");
+    if (!flags.size || flags.has("--tls")) lines.push("TLS: 1.2 / 1.3 enabled · certificate fixture present");
+    lines.push("No remote fingerprinting request was sent.");
+    return ok(lines);
+  }
+  if (command === "webobserve") {
+    if (flags.has("--summary")) return ok(["[WEB OBSERVATION SUMMARY] Status fixture: 200 · CSP missing · cookies Secure/HttpOnly"]);
+    const lines = ["[HTTP OBSERVATION] SIMULATION", "Status: 200 OK"];
+    if (!flags.size || flags.has("--headers")) lines.push("Server: nginx (sample)", "X-Frame-Options: MISSING", "Content-Security-Policy: MISSING", "X-Content-Type-Options: nosniff");
+    if (flags.has("--tls")) lines.push("TLS: 1.2 / 1.3 enabled · HSTS missing (fixture)");
+    if (flags.has("--cookies")) lines.push("Set-Cookie: session=REDACTED; Secure; HttpOnly; SameSite=Lax");
+    return ok([...lines, "No HTTP request was sent."]);
+  }
+  if (command === "auth-audit") {
+    let events = [
+      { time: "09:12", result: "failed", user: "test-user", source: "test-client" },
+      { time: "09:13", result: "failed", user: "test-user", source: "test-client" },
+      { time: "09:15", result: "success", user: "analyst", source: "lab-client", mfa: "MFA" },
+      { time: "09:18", result: "success", user: "admin-test", source: "lab-client", mfa: "MFA missing" }
+    ];
+    if (options["--source"]) events = events.filter(event => event.source === options["--source"]);
+    if (options["--since"] === "1h") events = events.filter(event => event.time >= "08:30");
+    else if (![undefined, "24h", "7d"].includes(options["--since"])) return fail(["auth-audit --since는 1h, 24h, 7d 중 하나여야 합니다."]);
+    if (flags.has("--failed")) events = events.filter(event => event.result === "failed");
+    if (flags.has("--summary")) {
+      const failed = events.filter(event => event.result === "failed").length;
+      const successful = events.filter(event => event.result === "success").length;
+      return ok([`Successful sign-ins in selected events: ${successful}`, `Failed sign-ins in selected events: ${failed}`, `MFA gaps: ${events.filter(event => event.mfa === "MFA missing").length}`, `Window: ${options["--since"] || "all fixture events"} · Source: ${options["--source"] || "all"}`]);
+    }
+    return ok(["[AUTH AUDIT] SAMPLE EVENTS", `Window: ${options["--since"] || "all fixture events"} · Source: ${options["--source"] || "all"}`, ...events.map(event => `${event.time} ${event.result} · ${event.user} · ${event.source}${event.mfa ? ` · ${event.mfa}` : ""}`), "Credentials and password contents are never collected."]);
+  }
+  if (command === "mail-inspect") {
+    const file = args.find(item => !item.startsWith("-")) || "sample.eml";
+    const lines = [`[MAIL INSPECTION] ${file} (SYNTHETIC SAMPLE)`];
+    if (!flags.size || flags.has("--headers")) lines.push("Display name and sender domain do not match", "Reply-To differs from From (sample)");
+    if (!flags.size || flags.has("--links")) lines.push("Displayed link text differs from sample destination", "Link destination uses a lookalike training domain");
+    if (flags.has("--summary")) return ok(["Risk indicators: sender mismatch · urgent wording · lookalike link"]);
+    return ok([...lines, "Recommendation: report and quarantine for review; no link was opened."]);
+  }
+  if (command === "ioc-check") {
+    const type = options["--type"] || "all";
+    const rows = ["198.51.100.23 MATCH suspicious-source (documentation IP)", "203.0.113.77 MATCH test-indicator (documentation IP)", "legacy-sync.service MATCH unapproved-service-metadata"];
+    const filtered = type === "ip" ? rows.slice(0,2) : type === "domain" ? [] : type === "hash" ? rows.slice(2) : rows;
+    return ok([`[IOC CHECK] DATASET=${options["--dataset"] || "training"} TYPE=${type}`, ...(flags.has("--summary") ? [`Matches: ${filtered.length}`] : filtered), "0 live feeds queried · 0 network requests sent"]);
+  }
+  if (command === "timeline") {
+    const allowedPeriods = ["1h", "24h", "7d"];
+    const allowedSources = ["auth", "web", "system", "network"];
+    if (options["--last"] && !allowedPeriods.includes(options["--last"])) return fail(["timeline --last는 1h, 24h, 7d 중 하나여야 합니다."]);
+    if (options["--source"] && !allowedSources.includes(options["--source"])) return fail(["timeline --source는 auth, web, system, network 중 하나여야 합니다."]);
+    if (options["--format"] && !["text", "json"].includes(options["--format"])) return fail(["timeline --format은 text 또는 json이어야 합니다."]);
+    const events = [
+      { time: "2026-11-27 14:00:00", source: "system", text: "older service inventory review" },
+      { time: "2026-11-29 21:05:00", source: "auth", text: "previous-day authentication review" },
+      { time: "2026-11-30 08:10:00", source: "web", text: "early web configuration observation" },
+      { time: "2026-11-30 09:12:10", source: "auth", text: "authentication failures observed" },
+      { time: "2026-11-30 09:14:03", source: "web", text: "unusual web requests flagged" },
+      { time: "2026-11-30 09:16:20", source: "system", text: "unapproved service metadata observed" },
+      { time: "2026-11-30 09:19:01", source: "network", text: "periodic outbound indicator logged" },
+      { time: "2026-11-30 09:21:14", source: "system", text: "integrity baseline mismatch recorded" },
+      { time: "2026-11-30 09:23:45", source: "auth", text: "analyst review created" }
+    ];
+    const period = options["--last"] || "24h";
+    const cutoff = period === "1h" ? "2026-11-30 08:30:00" : period === "24h" ? "2026-11-29 09:30:00" : "2026-11-23 09:30:00";
+    let selected = events.filter(event => event.time >= cutoff);
+    if (options["--source"]) selected = selected.filter(event => event.source === options["--source"]);
+    if (options["--format"] === "json") return ok([JSON.stringify(selected, null, 2), `[SIMULATION] ${selected.length} event(s), no live telemetry queried.`]);
+    return ok([`[EVENT TIMELINE] last=${period} source=${options["--source"] || "all"} (SAMPLE)`, ...selected.map(event => `${event.time} [${event.source}] ${event.text}`), `Displayed: ${selected.length}`]);
+  }
+  if (command === "event-view") {
+    const allowedSeverity = ["low", "medium", "high"];
+    if (options["--severity"] && !allowedSeverity.includes(options["--severity"])) return fail(["event-view --severity는 low, medium, high 중 하나여야 합니다."]);
+    const limit = options["--limit"] === undefined ? 20 : Number(options["--limit"]);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 50) return fail(["event-view --limit은 1~50 정수여야 합니다."]);
+    let rows = [
+      { time: "09:12", text: "authentication failures", severity: "medium" },
+      { time: "09:14", text: "unusual web request pattern", severity: "high" },
+      { time: "09:16", text: "unapproved service metadata", severity: "high" },
+      { time: "09:19", text: "periodic outbound event", severity: "high" },
+      { time: "09:23", text: "analyst review", severity: "low" }
+    ];
+    if (options["--severity"]) rows = rows.filter(row => row.severity === options["--severity"]);
+    if (flags.has("--recent")) rows = rows.filter(row => row.time >= "09:14");
+    rows = rows.slice(0, limit);
+    return ok(["[RECENT EVENTS] SIMULATION", ...rows.map(row => `${row.time} ${row.severity.toUpperCase()} ${row.text}`), `Displayed: ${rows.length} / limit ${limit}`]);
+  }
+  if (command === "log-correlate") {
+    const allowedWindows = ["15m", "1h", "24h"];
+    const allowedSources = ["auth", "web", "system", "network"];
+    const window = options["--window"] || "1h";
+    const source = options["--source"] || "all";
+    if (!allowedWindows.includes(window)) return fail(["log-correlate --window은 15m, 1h, 24h 중 하나여야 합니다."]);
+    if (source !== "all" && !allowedSources.includes(source)) return fail(["log-correlate --source는 auth, web, system, network 중 하나여야 합니다."]);
+    const chain = [
+      { time: "08:10", source: "auth", text: "earlier authentication review" },
+      { time: "09:12", source: "auth", text: "authentication anomaly" },
+      { time: "09:14", source: "web", text: "unusual web event" },
+      { time: "09:16", source: "system", text: "role/service metadata change" },
+      { time: "09:19", source: "network", text: "periodic outbound indicator" },
+      { time: "09:21", source: "system", text: "integrity baseline mismatch" }
+    ];
+    const cutoff = window === "15m" ? "09:15" : window === "1h" ? "08:30" : "00:00";
+    const selected = chain.filter(event => event.time >= cutoff && (source === "all" || event.source === source));
+    state.intrusion.logsCorrelated = true;
+    if (flags.has("--summary")) return ok([`Correlation summary: ${selected.length} event(s) in ${window}`, `Source filter: ${source}`, "No live telemetry or network source was queried."]);
+    return ok(["[LOG CORRELATION] SYNTHETIC EVENT SET", `Window: ${window} · Source: ${source}`, ...selected.map(event => `${event.time} ${event.source.toUpperCase()} · ${event.text}`), `Selected: ${selected.length}`, "Confidence: illustrative only · corroborate independent sources", "[SIMULATION] No network telemetry was collected."]);
+  }
+
+  // 화이트햇: 승인·범위·증거·개선·재점검 순서를 상태 기반으로 학습합니다.
+  if (command === "scope-check") {
+    const target = options["--target"] || args[0] || LAB_HOST;
+    const approval = String(options["--approval"] || "").toLowerCase();
+    if (target !== LAB_HOST || approval !== "approved") return fail(["SCOPE CHECK FAILED", `Target: ${target}`, "이 실습에서 허용된 대상은 training-target.local 하나뿐입니다.", "서면 승인 확인을 뜻하는 --approval approved가 반드시 필요합니다."]);
+    state.assessment.scopeApproved = true;
+    return ok(["[SCOPE / RULES OF ENGAGEMENT] APPROVED TRAINING SCOPE", `Target: ${LAB_HOST} (${LAB_IP})`, `Ticket: ${options["--ticket"] || "LAB-2026-001"}`, "Allowed: synthetic asset inventory, static configuration review, read-only service fixture inspection", "Not allowed: out-of-scope hosts, destructive testing, real credential use, data modification, denial of service", "Emergency contact and stop conditions: documented in the training brief", "[PASS] 사전 승인·범위 확인이 기록되었습니다."]);
+  }
+  if (command === "asset-inventory") {
+    if (!state.assessment.scopeApproved) return fail(["먼저 scope-check로 승인 범위를 확인하세요."]);
+    state.assessment.assetsReviewed = true;
+    const assets = [
+      { host: "training-target.local", address: "192.0.2.10", role: "web / application", scope: "in-scope" },
+      { host: "admin.training-target.local", address: "192.0.2.11", role: "management portal", scope: "in-scope sample" },
+      { host: "support.training-target.local", address: "192.0.2.12", role: "support API", scope: "in-scope sample" }
+    ];
+    if (options["--format"] === "json") return ok([JSON.stringify(assets, null, 2), "[SIMULATION] JSON asset inventory"]);
+    if (options["--format"] === "csv") return ok(["host,address,role,scope", ...assets.map(item => [item.host, item.address, item.role, item.scope].join(",")), "[SIMULATION] CSV asset inventory"]);
+    return ok(["[ASSET INVENTORY] APPROVED TRAINING SCOPE", ...assets.map(item => `${item.host.padEnd(32)} ${item.address.padEnd(15)} ${item.role}`), `Scope: ${options["--scope"] || "approved"}`, `Format: ${options["--format"] || "table"}`, "Out-of-scope assets: excluded", "[PASS] 가상 자산 인벤토리가 작성되었습니다."]);
+  }
+  if (command === "service-review") {
+    if (!state.assessment.scopeApproved || !state.assessment.assetsReviewed || !state.assessment.networkReviewed || !state.assessment.nmapReviewed) return fail(["서비스 검토 전에 scope-check → asset-inventory → ip → nmap -sV 순서를 완료하세요."]);
+    state.assessment.servicesReviewed = true;
+    const serviceRows = ["22/tcp sshd · management access should be restricted to the approved admin network", "80/tcp nginx · redirects to HTTPS should be reviewed", "443/tcp nginx · business-required web endpoint", "3306/tcp mysql · not externally exposed in the fixture", "legacy-sync.service · owner and approval status require confirmation"];
+    const visibleServices = options["--only-exposed"] === true ? serviceRows.filter(line => /22\/tcp|80\/tcp|443\/tcp/.test(line)) : serviceRows;
+    return ok(["[SERVICE REVIEW] BASELINE", ...visibleServices, ...(flags.has("--include-process") ? ["Process owner: nginx → www-data · sshd → root (sample mapping)"] : []), `Profile: ${options["--profile"] || "baseline"}`, "[PASS] 서비스 소유자·목적·노출 필요성을 검토했습니다."]);
+  }
+  if (command === "web-audit") {
+    if (!state.assessment.servicesReviewed) return fail(["웹 점검 전에 승인 범위·자산 조사·서비스 검토를 완료하세요."]);
+    state.assessment.webReviewed = true;
+    const selectedChecks = ["headers", "cookies", "forms", "api"].filter(key => flags.has(`--${key}`));
+    const checks = selectedChecks.length ? selectedChecks : ["headers", "cookies", "forms", "api"];
+    const reviewRows = {
+      headers: "Headers: X-Content-Type-Options present · CSP missing · Referrer-Policy review",
+      cookies: "Cookies: Secure present · HttpOnly present · SameSite=Lax sample",
+      forms: "Forms: server-side validation evidence required; no payloads submitted",
+      api: "API: one sample role-boundary rule needs a negative authorization test in an approved test account"
+    };
+    return ok(["[WEB SECURITY REVIEW] SYNTHETIC BASELINE", `Checks: ${checks.join(", ")}`, ...checks.map(key => reviewRows[key]), "[PASS] 읽기 전용 구성 자료를 확인했습니다. 실제 URL 요청은 전송하지 않았습니다."]);
+  }
+  if (command === "tls-audit") {
+    if (!state.assessment.webReviewed) return fail(["TLS 점검 전에 web-audit를 완료하세요."]);
+    state.assessment.tlsReviewed = true;
+    const host = options["--host"] || args[0] || LAB_HOST;
+    const sections = [];
+    if (!flags.size || flags.has("--protocols") || options["--profile"] === "strict") sections.push("TLS 1.2: enabled · TLS 1.3: enabled · TLS 1.0 / 1.1: disabled");
+    if (!flags.size || flags.has("--certificate") || options["--profile"] === "strict") sections.push("Certificate: training certificate · chain, SAN, expiry, and key-use policy should be monitored");
+    if (!flags.size || flags.has("--ciphers") || options["--profile"] === "strict") sections.push("Cipher suites: no weak suite found in the sample fixture · forward-secrecy policy reviewed");
+    return ok(["[TLS CONFIGURATION REVIEW]", `Host: ${host} (synthetic record)`, ...sections, `Profile: ${options["--profile"] || "baseline"}`, "[PASS] 실제 TLS 핸드셰이크나 인증서 조회는 수행하지 않았습니다."]);
+  }
+  if (command === "access-review") {
+    if (!state.assessment.webReviewed || !state.assessment.tlsReviewed) return fail(["인증·권한 검토 전에 web-audit와 tls-audit를 완료하세요."]);
+    state.assessment.accessReviewed = true;
+    const sections = [];
+    if (!flags.size || flags.has("--mfa")) sections.push("MFA coverage: 82% (sample); remaining accounts need a policy review");
+    if (!flags.size || flags.has("--roles")) sections.push("Roles: viewer / analyst / administrator · least-privilege matrix");
+    if (!flags.size || flags.has("--sessions")) sections.push("Sessions: idle timeout 30 minutes · rotation and invalidation policy");
+    return ok(["[IDENTITY / ACCESS REVIEW]", ...sections, "Evidence: role matrix, deny-case, session lifecycle records", "[PASS] 계정·권한·세션 정책 검토를 기록했습니다. 입력 검증은 별도 input-review 단계입니다."]);
+  }
+  if (command === "input-review") {
+    if (!state.assessment.accessReviewed) return fail(["입력 검증 점검 전에 access-review를 완료하세요."]);
+    state.assessment.inputReviewed = true;
+    const sections = [];
+    if (!flags.size || flags.has("--validation")) sections.push("Server-side validation: required for all untrusted input");
+    if (!flags.size || flags.has("--encoding")) sections.push("Output encoding: context-aware HTML / attribute / URL encoding");
+    if (!flags.size || flags.has("--errors")) sections.push("Error handling: avoid exposing stack traces or internal paths");
+    return ok(["[INPUT HANDLING REVIEW] STATIC CHECKLIST", `Profile: ${options["--profile"] || "baseline"}`, ...sections, "Test method: fixed harmless fixtures only; no exploit payloads are sent", "[PASS] 비파괴 설계 점검을 기록했습니다."]);
+  }
+  if (command === "api-review") {
+    if (!state.assessment.accessReviewed || !state.assessment.inputReviewed) return fail(["API 검토 전에 access-review와 input-review를 완료하세요."]);
+    state.assessment.apiReviewed = true;
+    const sections = [];
+    if (!flags.size || flags.has("--roles")) sections.push("Roles: viewer / analyst / administrator · deny-by-default review");
+    if (!flags.size || flags.has("--ownership")) sections.push("Object ownership: verify the server derives owner/tenant from session context");
+    if (!flags.size || flags.has("--workflow")) sections.push("Business workflow: validate allowed state transitions and duplicate submission handling");
+    return ok(["[API / BUSINESS LOGIC REVIEW] SYNTHETIC CHECKLIST", `Profile: ${options["--profile"] || "baseline"}`, ...sections, "Evidence: authorization matrix, ownership rules, and workflow test records", "[PASS] 고정 데이터만 검토했습니다. 실제 API 호출이나 데이터 변경은 하지 않았습니다."]);
+  }
+  if (command === "vuln-review") {
+    const missing = [];
+    if (!state.assessment.scopeApproved) missing.push("scope-check");
+    if (!state.assessment.assetsReviewed) missing.push("asset-inventory");
+    if (!state.assessment.servicesReviewed) missing.push("service-review");
+    if (!state.assessment.webReviewed) missing.push("web-audit");
+    if (!state.assessment.tlsReviewed) missing.push("tls-audit");
+    if (!state.assessment.accessReviewed) missing.push("access-review");
+    if (!state.assessment.inputReviewed) missing.push("input-review");
+    if (!state.assessment.apiReviewed) missing.push("api-review");
+    if (missing.length) return fail(["취약점 후보를 분류하기 전에 모든 기본 점검을 마쳐야 합니다.", `먼저 실행: ${missing.join(" → ")}`]);
+    state.assessment.vulnerabilityReviewed = true;
+    let findings = [
+      { id: "WEB-001", category: "web", severity: "medium", text: "CSP header missing" },
+      { id: "AUTH-001", category: "auth", severity: "medium", text: "MFA coverage gap" },
+      { id: "SVC-001", category: "service", severity: "high", text: "legacy service owner not confirmed" },
+      { id: "TLS-001", category: "tls", severity: "low", text: "certificate expiry tracking process needs evidence" }
+    ];
+    if (options["--category"]) findings = findings.filter(item => item.category === options["--category"]);
+    if (options["--severity"]) findings = findings.filter(item => item.severity === options["--severity"]);
+    return ok(["[VULNERABILITY TRIAGE] STATIC EVIDENCE ONLY", ...findings.map(item => `${item.id} · ${item.text} · ${item.severity.toUpperCase()} candidate`), `Profile: ${options["--profile"] || "baseline"} · category=${options["--category"] || "all"} · severity=${options["--severity"] || "all"}`, "No exploit payloads, credential attempts, file writes, or destructive tests were performed.", "[PASS] 후보를 분류했습니다. 확정 판정은 추가 승인·근거 검토가 필요합니다."]);
+  }
+  if (command === "evidence-collect") {
+    if (!state.assessment.vulnerabilityReviewed) return fail(["먼저 vuln-review를 수행하세요."]);
+    const finding = options["--finding"] || "WEB-001";
+    state.assessment.evidenceCollected = true;
+    return ok([`[EVIDENCE RECORD] ${finding}`, `Source: ${options["--source"] || "headers"} fixture`, "Captured: response header snapshot · policy baseline · lab timestamp", `Redaction: ${flags.has("--redact") ? "explicitly enabled" : "default safe redaction"}; secrets and personal data excluded`, `Metadata: ${flags.has("--metadata-only") ? "metadata only" : "metadata plus selected static fixture fields"}`, "Integrity label: SHA256:TRAINING-EVIDENCE (illustrative placeholder)", "[PASS] 증거 메타데이터를 가상 케이스 파일에 기록했습니다."]);
+  }
+  if (command === "finding-add") {
+    if (!state.assessment.evidenceCollected) return fail(["먼저 evidence-collect로 근거를 등록하세요."]);
+    const id = options["--id"] || "WEB-001";
+    const severity = options["--severity"] || "medium";
+    state.assessment.findingCreated = true;
+    state.assessment.findingId = id;
+    return ok([`[FINDING REGISTERED] ${id}`, `Severity: ${String(severity).toUpperCase()}`, `Title: ${options["--title"] || "CSP header missing"}`, "Evidence: evidence record linked", "Impact: browser-side content restrictions are weaker than intended", "Status: open · owner: application security", "[PASS] 발견 사항을 추적 가능한 형식으로 등록했습니다."]);
+  }
+  if (command === "remediation-plan") {
+    if (!state.assessment.findingCreated) return fail(["먼저 finding-add로 발견 사항을 등록하세요."]);
+    state.assessment.remediationPlanned = true;
+    return ok([`[REMEDIATION PLAN] ${options["--finding"] || state.assessment.findingId || "WEB-001"}`, "Action: define a restrictive CSP based on application requirements", "Validation: test in staging and check required scripts/resources", `Owner: ${options["--owner"] || "appsec"} · Priority: ${options["--priority"] || "P2"}`, "Change control: approval, rollback plan, and change log required", "[PASS] 안전한 개선 계획을 작성했습니다. 운영 환경은 변경하지 않았습니다."]);
+  }
+  if (command === "retest") {
+    if (!state.assessment.remediationPlanned) return fail(["먼저 remediation-plan으로 개선 계획을 기록하세요."]);
+    state.assessment.retestPassed = true;
+    const checks = String(options["--check"] || "headers,policy").split(",").map(value => value.trim());
+    return ok([`[RETEST] ${options["--finding"] || state.assessment.findingId || "WEB-001"}`, ...checks.map(check => `${check}: ${check === "headers" ? "CSP present" : check === "policy" ? "policy matches approved baseline" : "PASS (sample check)"}`), ...(flags.has("--regression") ? ["Regression suite: passed (synthetic record)"] : []), "Result: remediated in simulation", "[PASS] 동일 점검 기준으로 재확인했습니다."]);
+  }
+  if (command === "assessment-status") return ok(["[AUTHORIZED ASSESSMENT STATUS]", ...assessmentStatusLines(), ...(flags.has("--verbose") ? ["Workflow: scope → asset inventory → network/service → web/TLS → identity/input/API → triage → evidence → finding → remediation → retest → report", `Session: ${state.history.length} commands recorded in local memory`] : [])]);
+
+  // 블랙햇 경로: 시스템 침해 과정을 모델로 보여주되, 작동 가능한 침투·권한 상승·지속성 코드는 제공하지 않습니다.
+  if (command === "intrusion-model") {
+    const phase = String(options["--phase"] || args[0] || "recon").toLowerCase();
+    const models = {
+      recon: { key: "recon", title: "RECONNAISSANCE", lines: ["Attacker view: asset and service exposure map", "Defender signals: DNS, firewall, and web access metadata", "Learning point: public information can reveal an attack surface"] },
+      "initial-access": { key: "initial", title: "INITIAL ACCESS CONCEPT", lines: ["Scenario: weak identity policy or an unnecessarily exposed management surface", "Defender signals: failed sign-ins, MFA events, WAF alerts, help-desk reports", "Learning point: validate controls only with approved test accounts and non-destructive checks"] },
+      "privilege-change": { key: "privilege", title: "PRIVILEGE BOUNDARY", lines: ["Scenario: a service identity has more permissions than its job requires", "Defender signals: role-change audit, privileged process metadata, access-review drift", "Learning point: least privilege and separation of duties limit impact"] },
+      persistence: { key: "persistence", title: "PERSISTENCE INDICATORS", lines: ["Scenario: an unapproved service record appears in the synthetic inventory", "Defender signals: startup inventory changes, file-integrity baseline mismatch, service-owner mismatch", "Learning point: compare approved baselines; do not create a persistence mechanism"] },
+      "command-channel": { key: "channel", title: "COMMAND-CHANNEL INDICATORS", lines: ["Scenario: repeated outbound events appear at similar time intervals", "Defender signals: DNS/proxy/firewall flow summaries and endpoint timestamps", "Learning point: correlate multiple telemetry sources; no live channel is created"] },
+      impact: { key: "impact", title: "SYSTEM IMPACT", lines: ["Confidentiality: sample record exposure risk", "Integrity: sample configuration mismatch", "Availability: one training service disruption scenario", "Learning point: preserve evidence, contain scope, restore a known-good baseline"] }
+    };
+    const model = models[phase];
+    if (!model) return fail(["지원하는 phase: recon, initial-access, privilege-change, persistence, command-channel, impact", "예: intrusion-model --phase persistence"]);
+    state.intrusion[model.key] = true;
+    return ok([`[ATTACKER PERSPECTIVE MODEL] ${model.title}`, ...model.lines, "[SIMULATION] 이 단계는 사건 설명만 출력합니다. 실제 로그인·권한 변경·백도어·원격 통신·데이터 접근은 수행하지 않습니다."]);
+  }
+  if (command === "system-map") {
+    state.intrusion.mapReviewed = true;
+    const map = { edges: ["Internet", "nginx reverse proxy", "training application"], identity: ["analyst", "service", "administrator"], data: "synthetic records only", telemetry: ["auth logs", "endpoint events", "proxy/firewall summaries"] };
+    if (options["--format"] === "json") return ok([JSON.stringify(map, null, 2), "[SIMULATION] JSON system map"]);
+    const details = flags.has("--detail") ? ["Trust boundaries: internet / reverse proxy / application / identity / synthetic data", "Telemetry: authentication / process inventory / service metadata / network flow"] : [];
+    return ok(["[SYSTEM MAP] SYNTHETIC TRAINING NETWORK", "Internet edge → nginx reverse proxy → training application", "Identity boundary → analyst / service / administrator sample roles", "Data boundary → synthetic records only", "Monitoring → auth logs · endpoint events · proxy/firewall summaries", ...details, "[SIMULATION] 실재 시스템이나 계정은 존재하지 않습니다."]);
+  }
+  if (command === "access-path-model") {
+    const caseName = options["--case"] || "weak-boundary";
+    const cases = {
+      "weak-boundary": "A sample API route is missing a documented deny-case test for the viewer role.",
+      "stale-session": "A synthetic session remains marked active after its expected expiry window.",
+      "overbroad-role": "A sample analyst role contains one permission that is not required by its business task."
+    };
+    if (!cases[caseName]) return fail(["access-path-model --case는 weak-boundary, stale-session, overbroad-role 중 하나여야 합니다."]);
+    return ok(["[ACCESS CONTROL CASE] SYNTHETIC EXAMPLE", `Case: ${caseName}`, cases[caseName], "Evidence: authorization decision log and role matrix should be compared.", "No account, endpoint, or permission was accessed or modified."]);
+  }
+  if (command === "privilege-indicators") {
+    const period = options["--since"] || "24h";
+    if (!["1h", "24h", "7d"].includes(period)) return fail(["privilege-indicators --since는 1h, 24h, 7d 중 하나여야 합니다."]);
+    const events = [
+      { date: "2026-11-26", time: "14:08", text: "historical service owner review" },
+      { date: "2026-11-29", time: "21:02", text: "previous-day permission review" },
+      { date: "2026-11-30", time: "09:16", text: "role-change event outside approved change window" },
+      { date: "2026-11-30", time: "09:17", text: "service identity permission-set drift" },
+      { date: "2026-11-30", time: "09:18", text: "legacy-sync.service metadata differs from baseline" }
+    ];
+    const cutoff = period === "1h" ? "2026-11-30 08:30" : period === "24h" ? "2026-11-29 09:30" : "2026-11-23 09:30";
+    const filtered = events.filter(event => `${event.date} ${event.time}` >= cutoff);
+    state.intrusion.indicatorsReviewed = true;
+    return ok(["[PRIVILEGE / PERSISTENCE INDICATORS] SYNTHETIC", `Window: ${period}`, ...filtered.map(event => `${event.date} ${event.time} ${event.text}`), `Displayed: ${filtered.length}`, "[+] 이벤트의 발생 주체·승인 기록·시스템 기준선을 함께 확인하세요. 실제 권한 변경은 발생하지 않습니다."]);
+  }
+  if (command === "system-impact") {
+    const scope = options["--scope"] || "training";
+    if (!["training", "endpoint", "service"].includes(scope)) return fail(["system-impact --scope는 training, endpoint, service 중 하나여야 합니다."]);
+    const impactParts = { c: "Confidentiality: limited sample-record exposure scenario", i: "Integrity: configuration baseline mismatch scenario", a: "Availability: one isolated test service unavailable scenario" };
+    const selected = options["--cia"] === true ? "cia" : String(options["--cia"] || "cia").toLowerCase().replace(/[^cia]/g, "");
+    return ok(["[SYSTEM IMPACT REVIEW] SYNTHETIC", `Scope: ${scope}`, ...selected.split("").filter(key => impactParts[key]).map(key => impactParts[key]), "No records were read, exported, changed, or deleted."]);
+  }
+
+  // 백도어는 작동 가능한 설치·은닉·통신 기능이 없는 합성 사고 시나리오로만 다룹니다.
+  if (command === "backdoor-lifecycle") {
+    if (white) return fail(["backdoor-lifecycle은 공격 관점 학습 경로에서만 제공됩니다.", "실제 백도어 설치나 실행 기능은 포함하지 않습니다."]);
+    state.incident.staged = true;
+    return ok(["[ABSTRACT INCIDENT MODEL] BACKDOOR-LIKE ACTIVITY", "Phase 1 · unauthorized access indicator: unusual authentication event", "Phase 2 · persistence indicator: unapproved service metadata appears", "Phase 3 · communication indicator: periodic outbound event is logged", "Phase 4 · integrity indicator: sample baseline mismatch is recorded", "No executable, startup entry, hidden process, or remote-control channel is created.", "[SIMULATION] 모든 단계는 합성 로그 설명입니다."]);
+  }
+  if (command === "persistence-indicators") return ok(["[PERSISTENCE INDICATORS] SYNTHETIC DATA", "service inventory: legacy-sync.service · unexpected", "integrity manifest: SHA256:SAMPLE-MISMATCH", "system log: unapproved service metadata observed at 09:16", "이 결과는 흔적 분석용이며 실제 서비스나 파일은 생성되지 않았습니다."]);
+  if (command === "command-channel-model") return ok(["[COMMUNICATION INDICATOR MODEL]", "Observation: periodic outbound events with similar intervals", "Useful telemetry: DNS/proxy/firewall flow summaries and endpoint event timestamps", "Do not infer a compromise from one indicator alone; correlate independent evidence.", "No connection or command channel is created."]);
+  if (command === "impact-assess") return ok(["[IMPACT ASSESSMENT] SYNTHETIC SCENARIO", "Potential scope: one training endpoint, one test service record, one test account", "Business impact: availability and account trust require review", "Priority: preserve logs → contain host → rotate credentials → verify clean baseline", "No real accounts, devices, or services are affected."]);
+  if (command === "backdoor-hunt") {
+    if (!white) return fail(["backdoor-hunt는 방어자 경로에서만 사용할 수 있습니다."]);
+    if (!state.incident.staged) return fail(["현재 가상 사고 데이터가 준비되지 않았습니다."]);
+    state.incident.detected = true;
+    state.incident.evidenceCollected = true;
+    return ok(["[BACKDOOR HUNT] SYNTHETIC INCIDENT", "[FOUND] legacy-sync.service · 승인되지 않은 서비스 메타데이터", "[FOUND] /opt/lab/vendor-sync/agent.meta · 합성 무결성 불일치 기록", "[FOUND] 203.0.113.77 · 주기적 외부 이벤트(문서용 예약 IP)", "[EVIDENCE] 원본 로그와 기준 manifest를 보존했습니다.", "권고: 호스트 격리 → 의심 서비스 격리 → 인증정보 교체 → 무결성 확인"]);
+  }
+  if (command === "isolate-host") {
+    if (!white) return fail(["isolate-host는 방어자 경로에서만 사용할 수 있습니다."]);
+    if (!state.incident.detected) return fail(["먼저 backdoor-hunt로 증거를 확인하세요."]);
+    state.incident.hostIsolated = true;
+    return ok(["[CONTAINMENT] training-target endpoint isolated (SIMULATION)", "가상 시나리오의 격리 상태만 변경했습니다. 실제 네트워크 연결은 끊지 않았습니다."]);
+  }
+  if (command === "quarantine-service") {
+    if (!white) return fail(["quarantine-service는 방어자 경로에서만 사용할 수 있습니다."]);
+    if (!state.incident.detected) return fail(["먼저 backdoor-hunt로 의심 서비스 증거를 수집하세요."]);
+    state.incident.serviceQuarantined = true;
+    return ok(["[QUARANTINE] legacy-sync.service marked quarantined in the training scenario", "실제 서비스 정지·파일 이동·시스템 변경은 수행하지 않았습니다."]);
+  }
+  if (command === "rotate-credentials") {
+    if (!white) return fail(["rotate-credentials는 방어자 경로에서만 사용할 수 있습니다."]);
+    if (!state.incident.detected) return fail(["먼저 backdoor-hunt로 사고 여부를 확인하세요."]);
+    state.incident.credentialsRotated = true;
+    return ok(["[IDENTITY] training account credentials marked for rotation", "실제 비밀번호나 계정은 생성·변경·전송하지 않았습니다."]);
+  }
+  if (command === "integrity-check") {
+    if (!white) return fail(["integrity-check는 방어자 경로에서만 사용할 수 있습니다."]);
+    const missing = [];
+    if (!state.incident.hostIsolated) missing.push("isolate-host");
+    if (!state.incident.serviceQuarantined) missing.push("quarantine-service");
+    if (!state.incident.credentialsRotated) missing.push("rotate-credentials");
+    if (missing.length) return fail(["무결성 확인 전 필요한 단계가 남아 있습니다.", `먼저 실행: ${missing.join(", ")}`]);
+    state.incident.integrityChecked = true;
+    return ok(["[INTEGRITY CHECK] TRAINING BASELINE", "service inventory: no unexpected active service in clean snapshot", "manifest: SHA256:TRAINING-BASELINE · MATCH", "evidence copy: preserved", "[PASS] clean baseline verified (simulation)"]);
+  }
+  if (command === "restore-snapshot") {
+    if (!white) return fail(["restore-snapshot은 방어자 경로에서만 사용할 수 있습니다."]);
+    if (!state.incident.integrityChecked) return fail(["복구 전제 조건이 완료되지 않았습니다.", "필요 순서: backdoor-hunt → isolate-host → quarantine-service → rotate-credentials → integrity-check"]);
+    state.incident.recovered = true;
+    return ok(["[RECOVERY] clean training snapshot restored", "service inventory: clean", "integrity baseline: MATCH", "credentials: rotation recorded", "incident status: RECOVERED", "실제 파일·운영체제·서비스에는 아무 변경도 없습니다."]);
+  }
+  if (command === "incident-report") {
+    if (!white) return fail(["incident-report는 방어자 사고 대응 경로에서만 사용할 수 있습니다."]);
+    const incident = state.incident;
+    const missing = [];
+    if (!incident.detected) missing.push("backdoor-hunt");
+    if (!incident.hostIsolated) missing.push("isolate-host");
+    if (!incident.serviceQuarantined) missing.push("quarantine-service");
+    if (!incident.credentialsRotated) missing.push("rotate-credentials");
+    if (!incident.integrityChecked) missing.push("integrity-check");
+    if (!incident.recovered) missing.push("restore-snapshot");
+    if (missing.length) return fail(["사고 대응 보고서를 발행하기 전에 완료할 단계가 남아 있습니다.", ...missing.map(item => ` - ${item}`)]);
+    return ok([
+      "[INCIDENT RESPONSE REPORT] HACKHUB TRAINING SCENARIO",
+      "Incident: synthetic unauthorized service / integrity indicator",
+      `Evidence collected: ${incident.evidenceCollected ? "YES" : "NO"}`,
+      `Host isolation: ${incident.hostIsolated ? "COMPLETE" : "PENDING"}`,
+      `Service quarantine: ${incident.serviceQuarantined ? "COMPLETE" : "PENDING"}`,
+      `Credential rotation: ${incident.credentialsRotated ? "RECORDED" : "PENDING"}`,
+      `Integrity check: ${incident.integrityChecked ? "BASELINE MATCH" : "PENDING"}`,
+      `Recovery: ${incident.recovered ? "RESTORED FROM CLEAN SNAPSHOT" : "PENDING"}`,
+      "Limitations: all evidence and response states are synthetic; no real host, service, account, or file was changed.",
+      "[PASS] 사고 대응 보고서가 생성되었습니다."
+    ]);
+  }
+  if (command === "status") {
+    if (white) return ok(["[AUTHORIZED ASSESSMENT STATUS]", ...assessmentStatusLines(), "[INCIDENT RESPONSE STATUS]", `detected                 ${state.incident.detected ? "[DONE]" : "[TODO]"}`, `host isolated            ${state.incident.hostIsolated ? "[DONE]" : "[TODO]"}`, `service quarantined      ${state.incident.serviceQuarantined ? "[DONE]" : "[TODO]"}`, `credentials rotated      ${state.incident.credentialsRotated ? "[DONE]" : "[TODO]"}`, `integrity checked        ${state.incident.integrityChecked ? "[DONE]" : "[TODO]"}`, `snapshot restored        ${state.incident.recovered ? "[DONE]" : "[TODO]"}`, "All values are stored only in this browser session."]);
+    return ok(["[SYSTEM COMPROMISE LEARNING STATUS]", ...intrusionStatusLines(), `indicators reviewed      ${state.intrusion.indicatorsReviewed ? "[DONE]" : "[TODO]"}`, `system map reviewed      ${state.intrusion.mapReviewed ? "[DONE]" : "[TODO]"}`, `events correlated        ${state.intrusion.logsCorrelated ? "[DONE]" : "[TODO]"}`, `report generated         ${state.intrusion.reportGenerated ? "[DONE]" : "[TODO]"}`, "All values are synthetic training state."]);
+  }
+  if (command === "report") {
+    if (white) {
+      const a = state.assessment;
+      const missing = [];
+      if (!a.scopeApproved) missing.push("scope-check");
+      if (!a.assetsReviewed) missing.push("asset-inventory");
+      if (!a.servicesReviewed) missing.push("service-review");
+      if (!a.webReviewed) missing.push("web-audit");
+      if (!a.tlsReviewed) missing.push("tls-audit");
+      if (!a.accessReviewed) missing.push("access-review");
+      if (!a.inputReviewed) missing.push("input-review");
+      if (!a.apiReviewed) missing.push("api-review");
+      if (!a.vulnerabilityReviewed) missing.push("vuln-review");
+      if (!a.evidenceCollected || !a.findingCreated) missing.push("evidence-collect → finding-add");
+      if (!a.remediationPlanned) missing.push("remediation-plan");
+      if (!a.retestPassed) missing.push("retest");
+      if (missing.length) return fail(["보고서 최종 발행 전에 완료할 단계가 남아 있습니다.", ...missing.map(item => ` - ${item}`), "assessment-status로 현재 상태를 확인하세요."]);
+      a.reportGenerated = true;
+      const report = { title: "HACKHUB AUTHORIZED TRAINING", target: `${LAB_HOST} (${LAB_IP})`, authorization: "confirmed", method: "asset inventory · scoped service review · web/TLS/identity/input/API review · static evidence triage", findings: ["WEB-001 MEDIUM", "AUTH-001 MEDIUM candidate", "SVC-001 HIGH candidate"], remediation: "CSP policy review and approved change plan", retest: "WEB-001 PASS (simulation)", limitations: "no live traffic, exploit, credential attempt, or production change" };
+      if (options["--format"] === "json") return ok([JSON.stringify(report, null, 2), "[PASS] JSON 보고서가 생성되었습니다. (SIMULATION)"]);
+      return ok(["[FINAL PENETRATION TEST REPORT] HACKHUB AUTHORIZED TRAINING", `Target: ${report.target}`, "Authorization / scope: confirmed", `Method: ${report.method}`, `Findings: ${report.findings.join(" · ")}`, "Remediation: CSP policy review and approved change plan", "Retest: WEB-001 PASS (simulation)", ...(flags.has("--include-evidence") ? ["Evidence: redacted training fixtures · header snapshot · policy baseline · lab timestamp"] : []), ...(flags.has("--include-limitations") || !flags.has("--include-evidence") ? [`Limitations: ${report.limitations}`] : []), `Output format: ${options["--format"] || "text"}`, "[PASS] 보고서가 생성되었습니다."]);
+    }
+    const x = state.intrusion;
+    const missing = [];
+    if (!x.recon) missing.push("recon phase");
+    if (!x.initial) missing.push("initial-access concept");
+    if (!x.privilege) missing.push("privilege-boundary phase");
+    if (!x.persistence) missing.push("persistence phase");
+    if (!x.channel) missing.push("command-channel indicator phase");
+    if (!x.impact) missing.push("impact phase");
+    if (!x.indicatorsReviewed) missing.push("privilege-indicators --summary");
+    if (!x.mapReviewed) missing.push("system-map --detail");
+    if (!x.logsCorrelated) missing.push("log-correlate --window 1h");
+    if (missing.length) return fail(["분석 보고서 작성 전에 완료할 단계가 남아 있습니다.", ...missing.map(item => ` - ${item}`), "status로 진행 상태를 확인하세요."]);
+    x.reportGenerated = true;
+    const report = { title: "SYSTEM INTRUSION ANALYSIS REPORT", phases: "reconnaissance · initial-access concept · privilege boundary · persistence indicators · command-channel indicators · impact", completed: "6/6", evidence: "synthetic logs and fixed configuration records", correlation: "auth → web → identity/service → network → integrity", defenderResponse: "preserve logs · contain affected scope · review identities · restore known-good baseline", limitations: "no live access, payload, malware, or data operation occurred" };
+    if (options["--format"] === "json") return ok([JSON.stringify(report, null, 2), "[PASS] JSON 시스템 침해 분석 보고서 생성 완료 (SIMULATION)"]);
+    return ok(["[SYSTEM INTRUSION ANALYSIS REPORT] SIMULATION", `Phases: ${report.phases}`, `Completed phases: ${report.completed}`, ...(flags.has("--include-evidence") ? [`Evidence: ${report.evidence}`, `Correlation: ${report.correlation}`] : []), "Defender response: preserve logs · contain affected scope · review identities · restore known-good baseline", ...(flags.has("--include-limitations") || !flags.has("--include-evidence") ? [`Limitations: ${report.limitations}`] : []), `Output format: ${options["--format"] || "text"}`]);
+  }
+
+  // 옵션 사전이 없는 명령은 등록된 명령인지 마지막으로 확인
+  const knownCommands = new Set([...(white ? COMMANDS_WHITE : COMMANDS_BLACK).map(item => item.name), "whois", "fail2ban-client", "nslookup", "host", "backdoor-hunt", "isolate-host", "quarantine-service", "rotate-credentials", "integrity-check", "restore-snapshot", "incident-report", "backdoor-lifecycle", "persistence-indicators", "command-channel-model", "impact-assess", "pwd", "ls", "cd", "cat", "head", "tail", "tree", "whoami", "hostname", "uname", "id", "history", "date", "echo", "status"]);
+  if (knownCommands.has(command)) return ok([`${command}: 가상 명령 처리 완료`, `ARGUMENTS: ${args.join(" ") || "(none)"}`, `[SIMULATION] ${COMMAND_DESCRIPTIONS[command] || "교육용 샘플 결과"}`]);
+  return fail([`명령을 찾을 수 없습니다: ${command}`, "help를 입력하면 현재 경로에서 사용할 수 있는 명령을 확인할 수 있습니다."]);
+}
+
+
+function runSimulatedCommand(raw, white) {
+  // Preserve command output. Option descriptions are available through `help <command>`;
+  // the simulator must not append a fabricated option-summary block to stdout.
+  return runSimulatedCommandCore(raw, white);
+}
+
+function buildHelp(white) {
+  const commands = white ? COMMANDS_WHITE : COMMANDS_BLACK;
+  return ["사용 가능한 명령어 (SIMULATION ONLY)", ...commands.map(item => `  ${item.name.padEnd(16)} ${item.desc} · 옵션 ${((OPTION_CATALOG[item.name] || []).length)}개`), "", "help <명령어> 또는 man <명령어>: 명령별 옵션 전체 보기", "예: help nmap · help ip · help curl", "Tab: 명령어/옵션 자동완성 · ↑/↓: 명령 기록 · Ctrl+L: 화면 지우기"];
+}
+
+function getSuggestions(white, currentLine = "") {
+  const commands = white ? COMMANDS_WHITE : COMMANDS_BLACK;
+  const names = [...new Set(["help", "man", "clear", ...commands.map(item => item.name)])];
+  const line = String(currentLine || "");
+  const trailingSpace = /\s$/.test(line);
+  const tokens = tokenize(line);
+  if (!tokens.length || (tokens.length === 1 && !trailingSpace)) {
+    const prefix = (tokens[0] || "").toLowerCase();
+    return names.filter(name => name.toLowerCase().startsWith(prefix));
+  }
+  const command = tokens[0].toLowerCase();
+  if (command === "help" || command === "man") {
+    const prefix = trailingSpace ? "" : (tokens[tokens.length - 1] || "").toLowerCase();
+    return names.filter(name => name.startsWith(prefix)).map(name => `${command} ${name}`);
+  }
+  const defs = OPTION_CATALOG[command] || [];
+  const before = trailingSpace ? line : line.slice(0, line.lastIndexOf(" ") + 1);
+  const partial = trailingSpace ? "" : (tokens[tokens.length - 1] || "");
+  const previous = trailingSpace ? tokens[tokens.length - 1] : tokens.length > 1 ? tokens[tokens.length - 2] : "";
+  const previousDef = getOptionDefinition(command, previous);
+  if (previousDef?.value && trailingSpace) return previousDef.values.map(value => `${before}${value}`);
+  if (partial.startsWith("-") || partial.startsWith("+") || trailingSpace) {
+    const options = defs.map(def => def.flags[0]);
+    const positionalHints = command === "ip" ? ["addr", "address", "link", "route", "neigh", "monitor"] : [LAB_HOST];
+    const pool = trailingSpace && !defs.some(d => d.value && d.flags.includes(previous)) ? [...options, ...positionalHints] : options;
+    return [...new Set(pool)].filter(option => option.toLowerCase().startsWith(partial)).map(option => `${before}${option}`);
+  }
+  if (previousDef?.value) return previousDef.values.filter(value => value.toLowerCase().startsWith(partial)).map(value => `${before}${value}`);
+  if (command === "ip") return ["a", "addr", "address", "link", "route", "neigh", "monitor"].filter(value => value.startsWith(partial)).map(value => `${before}${value}`);
+  if (["cd", "ls", "tree", "cat", "head", "tail"].includes(command)) {
+    const paths = [...Object.keys(VIRTUAL_DIRS), ...Object.keys(VIRTUAL_FILES)].map(path => path.startsWith(state.cwd + "/") ? path.slice(state.cwd.length + 1) : path);
+    return [...new Set(paths)].filter(path => path.toLowerCase().startsWith(partial.toLowerCase())).slice(0, 30).map(path => `${before}${path}`);
+  }
+  return [LAB_HOST, "training-target.local"].filter(value => value.toLowerCase().startsWith(partial)).map(value => `${before}${value}`);
+}
+
+
+/* ===================== DUEL ===================== */
+function renderDuelSetup() {
+  const white = state.path === "white";
+  app.innerHTML = `<h1 class="${white ? "title-white" : "title-red"}">⌨ 자유 실습 터미널</h1><section class="panel"><p class="panel-copy">${white ? "허가된 학습 대상의 범위 안에서 명령어 문법과 진단 자료를 연습하세요." : "가상 시스템 장악 시나리오의 단계별 흔적과 이벤트를 자유롭게 분석하세요."}</p><button class="btn ${white ? "" : "red"}" onclick="startDuel()">▶ 터미널 열기</button><span class="back cancel-back" onclick="go('hub')">← 취소</span></section><div class="notice">실제 셸·네트워크·시스템 변경 기능은 없으며 모든 출력은 합성 학습 데이터입니다.</div>`;
+}
+function startDuel() {
+  resetTerminalState();
+  state.cwd = state.path === "white" ? "/home/analyst" : "/home/learner";
+  go("duel");
+}
+function terminalMarkup(prompt, placeholder) {
+  return `<section class="terminal-window" aria-label="HACKHUB 가상 터미널">
+    <div class="terminal-titlebar"><span class="terminal-lights"><i></i><i></i><i></i></span><span class="terminal-title">${escapeHTML(prompt.replace(/\$$/, ""))} · HACKHUB LAB</span><span class="terminal-mode">SIMULATION</span></div>
+    <div id="term" class="terminal" role="log" aria-live="polite" aria-label="터미널 출력"></div>
+    <div class="terminal-inputbar"><span class="prompt-pre">${escapeHTML(prompt)}</span><input id="cmdInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="터미널 명령어 입력" placeholder="${escapeHTML(placeholder)}" /></div>
+    <div class="terminal-status"><span>● 연결: LOCAL LAB</span><span>USER: ${escapeHTML(prompt.split("@")[0])}</span><span>NETWORK: DISABLED</span></div>
+  </section>
+  <div class="terminal-hint">실제 셸이 아닌 가상 터미널 · <b>Tab</b> 자동완성 · <b>↑ / ↓</b> 기록 · <b>Ctrl + L</b> 지우기 · <b>Enter</b> 실행</div>`;
+}
+function renderDuel() {
+  const white = state.path === "white";
+  const prompt = white ? "analyst@hackhub:/home/analyst$" : "learner@hackhub:/home/learner$";
+  app.innerHTML = `
+    <h1 class="${white ? "title-white" : "title-red"}">⌨ 자유 실습 터미널 — ${white ? "화이트햇 모의해킹" : "블랙햇 시스템 장악 분석"}</h1>
+    <div class="mission-box ${white ? "" : "black"}">${white ? "범위·증거·개선·재점검 단계를 상태 기반으로 이어서 수행하세요." : "정찰·초기 침해 개념·권한 경계·지속성·통신·영향 단계를 가상 모델로 확인하세요."}<div class="hint">명령어: <code>help</code> · 현재 상태: <code>status</code></div></div>
+    ${terminalMarkup(prompt, "명령어 입력 후 Enter")}
+    ${white ? `<section class="panel incident-panel workflow-panel"><b class="section-label">모의해킹 진행 상태</b><div id="assessmentStatus" class="incident-status"></div></section>` : `<section class="panel incident-panel workflow-panel"><b class="section-label">시스템 침해 단계</b><div id="intrusionStatus" class="incident-status"></div></section>`}
+    <div class="page-back"><span class="back" onclick="go('hub')">← 허브로 돌아가기</span></div>`;
+  const term = document.getElementById("term");
+  printLine(term, white ? "[LAB] 승인된 모의해킹 프로젝트 실습입니다. scope-check부터 시작하세요." : "[LAB] 가상 시스템 장악 시나리오를 개념적으로 분석합니다. intrusion-model --phase recon부터 시작하세요.", "l-sys");
+  printLine(term, "Try: help · pwd · ls -la · assessment-status / status", "l-sys");
+  updateIncidentPanel();
+  updateWorkflowPanel();
+  attachTerminalControls({ prompt, getSuggestions: current => getSuggestions(white, current), onSubmit: duelTurn });
+}
+function duelTurn(raw) {
+  if (!raw) return;
+  rememberCommand(raw);
+  const white = state.path === "white";
+  const term = document.getElementById("term");
+  const prompt = white ? `analyst@hackhub:${state.cwd}$` : `learner@hackhub:${state.cwd}$`;
+  printLine(term, `${prompt} ${raw}`, "l-user");
+  const result = runSimulatedCommand(raw, white);
+  result.lines.forEach(line => printLine(term, line, result.error ? "l-err" : "l-out"));
+  updateIncidentPanel();
+  updateWorkflowPanel();
+  term.scrollTop = term.scrollHeight;
+}
+function updateIncidentPanel() {
+  const panel = document.getElementById("incidentStatus");
+  if (!panel) return;
+  panel.innerHTML = incidentStatusLines().map(line => {
+    const done = line.includes("[DONE]");
+    return `<div class="incident-step ${done ? "is-done" : ""}"><span>${escapeHTML(line.replace(/\s+\[(?:DONE|TODO)\]$/, ""))}</span><b>${done ? "완료" : "대기"}</b></div>`;
+  }).join("");
+}
+
+function updateWorkflowPanel() {
+  const isWhite = state.path === "white";
+  const panel = document.getElementById(isWhite ? "assessmentStatus" : "intrusionStatus");
+  if (!panel) return;
+  const rows = isWhite ? assessmentStatusLines() : intrusionStatusLines();
+  panel.innerHTML = rows.map(line => {
+    const done = line.includes("[DONE]");
+    return `<div class="incident-step ${done ? "is-done" : ""}"><span>${escapeHTML(line.replace(/\s+\[(?:DONE|TODO)\]$/, ""))}</span><b>${done ? "완료" : "대기"}</b></div>`;
+  }).join("");
+}
+
+/* ===================== TERMINAL KEYBOARD ===================== */
+function syncTerminalPrompt() {
+  const prefix = state.path === "white" ? "analyst" : "learner";
+  const prompt = `${prefix}@hackhub:${state.cwd}$`;
+  const promptNode = document.querySelector(".terminal-inputbar .prompt-pre");
+  const titleNode = document.querySelector(".terminal-title");
+  if (promptNode) promptNode.textContent = prompt;
+  if (titleNode) titleNode.textContent = `${prompt} · HACKHUB LAB`;
+}
+
+function attachTerminalControls({ prompt, getSuggestions, onSubmit }) {
+  const input = document.getElementById("cmdInput");
+  if (!input) return;
+  input.focus();
+  const terminalWindow = input.closest(".terminal-window");
+  if (terminalWindow) terminalWindow.addEventListener("click", event => {
+    if (event.target !== input && !window.getSelection()?.toString()) input.focus();
+  });
+  input.addEventListener("input", () => { state.completion = null; });
+  input.addEventListener("keydown", event => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      const value = input.value.trim();
+      input.value = "";
+      state.completion = null;
+      onSubmit(value);
+      syncTerminalPrompt();
+      if (!input.disabled) input.focus();
+      return;
+    }
+    if (event.key === "Tab") { event.preventDefault(); autocomplete(input, getSuggestions); return; }
+    if (event.key === "ArrowUp") { event.preventDefault(); historyNav(input, -1); return; }
+    if (event.key === "ArrowDown") { event.preventDefault(); historyNav(input, 1); return; }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "l") {
+      event.preventDefault();
+      const term = document.getElementById("term");
+      if (term) { term.textContent = ""; printLine(term, `${prompt} 터미널 화면을 지웠습니다.`, "l-sys"); }
+      return;
+    }
+    if (event.ctrlKey && event.key.toLowerCase() === "c") {
+      event.preventDefault();
+      if (input.value) {
+        printLine(document.getElementById("term"), `${prompt} ${input.value} ^C`, "l-user");
+        input.value = "";
+        state.completion = null;
+      }
+    }
+  });
+}
+function autocomplete(input, getSuggestionsForLine) {
+  const current = input.value;
+  let matches;
+  if (state.completion && state.completion.lastValue === current) {
+    matches = state.completion.matches;
+    state.completion.index = (state.completion.index + 1) % matches.length;
+  } else {
+    matches = [...new Set(getSuggestionsForLine(current))];
+    if (!matches.length) {
+      const term = document.getElementById("term");
+      printLine(term, "일치하는 옵션이 없습니다. help <명령어>로 해당 명령의 옵션을 확인하세요.", "l-sys");
+      return;
+    }
+    state.completion = { matches, index: 0, lastValue: "" };
+  }
+  const chosen = state.completion.matches[state.completion.index];
+  input.value = chosen;
+  state.completion.lastValue = chosen;
+  input.setSelectionRange(input.value.length, input.value.length);
+  if (matches.length > 1) printLine(document.getElementById("term"), `자동완성 후보 ${state.completion.index + 1}/${matches.length}: ${chosen}`, "l-sys");
+}
+function historyNav(input, direction) {
+  if (!state.history.length) return;
+  if (direction < 0) {
+    if (state.historyCursor === state.history.length) state.historyDraft = input.value;
+    state.historyCursor = Math.max(0, state.historyCursor - 1);
+    input.value = state.history[state.historyCursor] || "";
+  } else if (state.historyCursor < state.history.length - 1) {
+    state.historyCursor += 1;
+    input.value = state.history[state.historyCursor] || "";
+  } else {
+    state.historyCursor = state.history.length;
+    input.value = state.historyDraft;
+  }
+  state.completion = null;
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+function rememberCommand(command) { state.history.push(command); state.historyCursor = state.history.length; state.historyDraft = ""; state.completion = null; }
+function resetTerminalState() { state.history = []; state.historyCursor = 0; state.historyDraft = ""; state.completion = null; }
+function disableTerminalInput() { const input = document.getElementById("cmdInput"); if (input) input.disabled = true; }
+
+/* ===================== UTILITIES ===================== */
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function printLine(term, text, className = "l-out") {
+  if (!term) return;
+  const line = document.createElement("div");
+  line.className = className;
+  const raw = String(text);
+  // Render only SGR color sequences generated by the local fixtures.
+  // Text always enters through textContent/createTextNode, never innerHTML.
+  const ansi = /\u001b\[([0-9;]+)m/g;
+  const classes = {
+    "01;31": "ansi-match", "31": "ansi-red",
+    "01;32": "ansi-green", "32": "ansi-green",
+    "33": "ansi-yellow", "36": "ansi-cyan", "1": "ansi-bold"
+  };
+  let cursor = 0, match, colored = false;
+  while ((match = ansi.exec(raw)) !== null) {
+    const classNameForCode = classes[match[1]];
+    if (!classNameForCode) {
+      if (match.index > cursor) line.appendChild(document.createTextNode(raw.slice(cursor, match.index)));
+      line.appendChild(document.createTextNode(match[0]));
+      cursor = ansi.lastIndex;
+      continue;
+    }
+    if (match.index > cursor) line.appendChild(document.createTextNode(raw.slice(cursor, match.index)));
+    const end = ansi.lastIndex;
+    const reset = /\u001b\[0m/g;
+    reset.lastIndex = end;
+    const resetMatch = reset.exec(raw);
+    if (!resetMatch) {
+      line.appendChild(document.createTextNode(raw.slice(match.index)));
+      cursor = raw.length;
+      break;
+    }
+    const span = document.createElement("span");
+    span.className = classNameForCode;
+    span.textContent = raw.slice(end, resetMatch.index);
+    line.appendChild(span);
+    cursor = resetMatch.index + resetMatch[0].length;
+    ansi.lastIndex = cursor;
+    colored = true;
+  }
+  if (cursor < raw.length) line.appendChild(document.createTextNode(raw.slice(cursor)));
+  if (!colored && !line.childNodes?.length) line.textContent = raw;
+  term.appendChild(line);
+  term.scrollTop = term.scrollHeight;
+}
+function escapeHTML(value) {
+  return String(value).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+}
+function escapeJSString(value) { return String(value).replace(/\\/g, "\\\\").replace(/'/g, "\\'"); }
+
+/* ===================== START ===================== */
+render();
