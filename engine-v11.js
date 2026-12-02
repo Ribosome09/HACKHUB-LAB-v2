@@ -1,0 +1,1000 @@
+/*
+ * HACKHUB LAB v11 command engine
+ * Standards-informed, read-only synthetic fixtures only.
+ * No operating-system process, socket, DNS query, HTTP request or file write is executed.
+ */
+(function () {
+  "use strict";
+
+  const originalCore = runSimulatedCommandCore;
+  const originalParser = parseCommandOptions;
+  const ok = lines => ({ lines: Array.isArray(lines) ? lines : [String(lines)], error: false });
+  const fail = lines => ({ lines: Array.isArray(lines) ? lines : [String(lines)], error: true });
+  const has = (set, key) => set.has(key);
+  const val = (values, key, fallback = undefined) => values[key] === undefined ? fallback : values[key];
+  const VALID_HOSTS = new Set([LAB_HOST, "local", "localhost"]);
+  const DOC_DATE = new Date(Date.UTC(2026, 10, 30, 0, 30, 0)); // 2026-11-30 09:30 KST
+
+  function addOptions(command, definitions) {
+    const existing = OPTION_CATALOG[command] || [];
+    for (const definition of definitions) {
+      const key = definition.flags.join("|");
+      if (!existing.some(item => item.flags.join("|") === key || item.flags.some(flag => definition.flags.includes(flag)))) existing.push(definition);
+    }
+    OPTION_CATALOG[command] = existing;
+  }
+
+  // 추가 지원 범위만 등록한다. 목록은 해당 도구의 전체 옵션 목록을 뜻하지 않는다.
+  addOptions("ping", [
+    OPT("-I", "출발 인터페이스 또는 주소 지정(가상 표기)", "INTERFACE", ["eth0", "192.0.2.25"]),
+    OPT("-t", "IPv4 TTL 지정(가상 표기)", "TTL", ["32", "64", "128"]),
+    OPT("-p", "데이터 패딩 패턴 지정(내용은 전송하지 않음)", "PATTERN", ["ff", "00"]),
+    OPT("-Q", "QoS/TOS 값 지정(가상 표기)", "TOS", ["0", "0x10", "0x20"]),
+    OPT("-S", "소켓 송신 버퍼 크기 지정(가상 표기)", "BYTES", ["4096", "8192"]),
+    OPT("-A", "적응형 간격 프로필 표시"),
+    OPT("-B", "출발 주소 고정 동작 설명")
+  ]);
+  addOptions("traceroute", [
+    OPT("-f", "첫 TTL/홉 번호 지정", "HOP", ["1", "2", "5"]),
+    OPT("-z", "프로브 사이 대기 간격(초) 지정", "SECONDS", ["0.1", "0.5", "1"])
+  ]);
+  addOptions("grep", [
+    OPT("-e", "검색 패턴을 명시적으로 지정", "PATTERN", ["Failed password", "error", "warning"]),
+    OPT("-f", "가상 패턴 파일에서 검색 패턴 읽기", "FILE", ["/home/analyst/patterns.txt"]),
+    OPT("-x", "전체 줄이 패턴과 일치해야 선택"),
+    OPT("-q", "조용한 모드: 출력 없이 종료 상태만 판정"),
+    OPT("-m", "최대 일치 줄 수", "COUNT", ["1", "2", "5"]),
+    OPT("-s", "파일 접근 오류 메시지 억제")
+  ]);
+  addOptions("pwd", [OPT("-L", "논리 경로 표시(기본)") , OPT("-P", "물리 경로 표시(가상 파일시스템에는 심볼릭 링크 없음)")]);
+  addOptions("history", [
+    OPT("-c", "현재 브라우저 세션 명령 기록 삭제"), OPT("-d", "기록 번호 삭제", "OFFSET", ["1", "2", "3"]),
+    OPT("-a", "현재 세션에서 새 명령을 저장한 것으로 표시(실제 파일 기록 없음)"),
+    OPT("-n", "외부 기록 추가 읽기 요청(브라우저 파일 접근은 하지 않음)"),
+    OPT("-r", "기록 파일 읽기 요청(브라우저 파일 접근은 하지 않음)"),
+    OPT("-w", "기록 파일 쓰기 요청(브라우저 파일 접근은 하지 않음)"),
+    OPT("-p", "history expansion 예시 출력", "ARG", ["!!"]),
+    OPT("-s", "인수를 하나의 명령 기록 항목으로 추가", "ARG", ["review complete"])
+  ]);
+  addOptions("date", [
+    OPT("-d", "지정한 날짜/시간을 가상 시계로 해석", "STRING", ["yesterday", "tomorrow", "2026-11-29"]),
+    OPT("-f", "가상 날짜 파일의 각 줄을 날짜로 해석", "FILE", ["/home/analyst/dates.txt"]),
+    OPT("-I", "ISO 8601 날짜 형식으로 출력"), OPT("-R", "RFC 5322 날짜 형식으로 출력"),
+    OPT("-r", "가상 파일의 수정 시각 사용", "FILE", ["/var/log/auth.log"]),
+    OPT("-u", "UTC 시간대로 출력"), OPT("-s", "시스템 시각 설정 요청(읽기 전용 정책으로 실행 거부)", "STRING", ["2026-11-30 09:30:00"])
+  ]);
+  addOptions("uname", [OPT("-p", "프로세서 종류 표시(샘플)") , OPT("-i", "하드웨어 플랫폼 표시(샘플)")]);
+  addOptions("whois", [OPT("--verbose", "조회 단계 상세 설명"), OPT("--no-recursion", "등록기관에서 등록대행자로의 재귀 조회 생략")]);
+  addOptions("curl", [OPT("-d", "합성 요청 데이터 지정(전송하지 않음)", "DATA", ["q=training"])]);
+
+  // whois -I는 주요 필드 요약이 아니라 IANA referral 흐름을 뜻한다.
+  const whoisI = (OPTION_CATALOG.whois || []).find(item => item.flags.includes("-I"));
+  if (whoisI) whoisI.description = "IANA WHOIS에 먼저 조회한 뒤 권한 있는 서버 referral을 따르는 동작(가상 설명)";
+
+  // nslookup의 전통적인 -type=AAAA / -timeout=5 표기와 date의 +FORMAT 토큰을 보정한다.
+  parseCommandOptions = function (command, rawArgs) {
+    let args = [...rawArgs];
+    if (command === "nslookup") {
+      const expanded = [];
+      for (const item of args) {
+        const match = /^-(type|timeout|retry|port)=(.+)$/i.exec(item);
+        if (match) expanded.push(`-${match[1].toLowerCase()}`, match[2]);
+        else expanded.push(item);
+      }
+      args = expanded;
+    }
+    if (command === "date") {
+      const formats = args.filter(item => item.startsWith("+") && item.length > 1);
+      args = args.filter(item => !(item.startsWith("+") && item.length > 1));
+      const parsed = originalParser(command, args);
+      parsed.positionals.push(...formats);
+      return parsed;
+    }
+    return originalParser(command, args);
+  };
+
+  formatCommandHelp = function (command) {
+    const defs = OPTION_CATALOG[command] || [];
+    const usage = {
+      nmap: "nmap [SCAN TYPE] [OPTIONS] TARGET",
+      ip: "ip [OPTIONS] OBJECT { COMMAND | help }",
+      ss: "ss [OPTIONS] [FILTER]",
+      netstat: "netstat [OPTIONS]",
+      ping: "ping [OPTIONS] DESTINATION",
+      traceroute: "traceroute [OPTIONS] DESTINATION",
+      dig: "dig [@SERVER] NAME [TYPE] [QUERY OPTIONS]",
+      curl: "curl [OPTIONS] URL",
+      journalctl: "journalctl [OPTIONS]",
+      grep: "grep [OPTIONS] PATTERN FILE",
+      whois: "whois [OPTIONS] OBJECT",
+      ps: "ps [OPTIONS]",
+      lsof: "lsof [OPTIONS]",
+      systemctl: "systemctl [OPTIONS] COMMAND [UNIT]",
+      date: "date [OPTIONS] [+FORMAT]",
+      history: "history [OPTIONS]"
+    }[command] || `${command} [OPTIONS] [ARGUMENTS]`;
+    const lines = [
+      `${command.toUpperCase()} — HACKHUB LAB v11`,
+      `Usage: ${usage}`,
+      "지원 범위: 아래에 표시된 옵션만 구현되어 있습니다. 실제 프로그램의 전체 옵션 목록은 아닙니다.",
+      "환경: SYNTHETIC FIXTURE · NETWORK DISABLED · READ ONLY",
+      ""
+    ];
+    if (!defs.length) {
+      if (command === "fail2ban-client") {
+        lines.push("지원 하위 명령:", "  status [jail]   등록된 훈련 jail의 차단 통계 표시", "  ping            로컬 합성 서버 응답 확인", "  version         시뮬레이터 호환 버전 표시", "", "읽기 전용 제한: banip, unbanip, set, reload, start, stop 등의 상태 변경 하위 명령은 실행하지 않습니다.", "허용된 훈련 jail: sshd, nginx-auth", "[SIMULATION] 실제 Fail2Ban 서버나 방화벽은 조회·변경하지 않습니다.");
+        return lines;
+      }
+      lines.push("이름이 HACKHUB 전용이거나 개별 옵션 사전이 아직 없습니다.", "help를 입력해 현재 학습 경로의 명령을 확인하세요.");
+      return lines;
+    }
+    const width = Math.max(...defs.map(item => item.flags.join(", ").length), 12);
+    for (const item of defs) lines.push(`  ${item.flags.join(", ").padEnd(width)}${item.value ? (item.optionalValue ? ` [=${item.value}]` : ` <${item.value}>`) : ""}  ${item.description}`);
+    const notes = {
+      nmap: ["-O는 OS 탐지, -sV는 서비스/버전 탐지입니다.", "-A는 OS·버전·기본 스크립트·traceroute를 묶으며 -p-를 의미하지 않습니다.", "-sn은 포트 스캔 없이 호스트 검색, -Pn은 호스트 검색 생략입니다."],
+      ip: ["a/addr/address는 address 객체 별칭이며 -a/--all은 별도의 전역 옵션입니다.", "-c[=always|auto|never]는 색상 출력이며 JSON(-j)에서는 무시됩니다.", "-p/--pretty는 -j/--json 출력에 들여쓰기를 적용합니다.", "-br/--brief는 addr/link/neigh 일부 show 명령에서 지원됩니다."],
+      ss: ["옵션 없는 ss는 listening이 아닌 열린 소켓 위주로 표시합니다.", "-l은 listening만, -a는 listening과 non-listening 모두 표시합니다."],
+      curl: ["-I는 실제 HEAD 동작이며 응답 본문을 받지 않습니다.", "-X HEAD는 메서드 문자열만 바꾸므로 -I와 동일하지 않습니다.", "curl은 헤더 누락을 자동으로 'MISSING'이라고 분석하지 않습니다."],
+      journalctl: ["-p warning은 warning 및 더 높은 우선순위(emerg~warning)를 포함합니다.", "-p FROM..TO는 두 경계를 포함하는 우선순위 범위입니다."],
+      grep: ["-c는 일치한 줄 수입니다. 일치 문자열의 총 개수가 아닙니다.", "-F는 고정 문자열, -E는 확장 정규식, 기본은 기본 정규식(BRE)입니다."],
+      whois: ["Debian whois의 -I는 IANA referral 조회를 뜻합니다. 요약 출력이 아닙니다."],
+      ping: ["-c가 없으면 일반 ping은 중단 전까지 계속됩니다. 이 시뮬레이터는 제한된 응답 미리보기만 표시합니다."]
+    }[command] || [];
+    if (notes.length) lines.push("", "[SEMANTICS]");
+    notes.forEach(note => lines.push(`  • ${note}`));
+    lines.push("", "이 출력은 로컬 합성 데이터의 규칙을 재현합니다. 실제 운영체제/프로그램을 실행하지 않습니다.");
+    return lines;
+  };
+
+  function parsedCommand(command, rawArgs) {
+    const parsed = parseCommandOptions(command, rawArgs);
+    if (parsed.errors.length) return { error: parsed.errors };
+    const options = parsed.values || {};
+    const flags = new Set((parsed.options || []).map(item => item.flag));
+    return { parsed, options, flags, args: parsed.positionals || [] };
+  }
+  function validateNumeric(value, label, min, max, allowFloat = false) {
+    const n = allowFloat ? Number.parseFloat(value) : Number(value);
+    if (!Number.isFinite(n) || (!allowFloat && !Number.isInteger(n)) || n < min || n > max) return `${label} 값은 ${min}~${max}${allowFloat ? "(실수 가능)" : "(정수)"} 범위여야 합니다.`;
+    return null;
+  }
+  function onlyTarget(args, command, required = true) {
+    const targets = args.filter(item => !item.startsWith("+") && item !== "--");
+    if (!targets.length && !required) return { target: LAB_HOST };
+    if (targets.length !== 1) return { error: `${command}: 대상 인수는 정확히 하나가 필요합니다. 사용법: help ${command}` };
+    if (!VALID_HOSTS.has(targets[0])) return { error: `${command}: 허용되지 않은 대상 '${targets[0]}'. 이 시뮬레이터는 ${LAB_HOST} fixture만 지원합니다.` };
+    return { target: targets[0] === "local" || targets[0] === "localhost" ? LAB_HOST : targets[0] };
+  }
+  function linesResult(rows, opts = {}) {
+    return { lines: rows, error: Boolean(opts.error) };
+  }
+  function humanBytes(bytes, base = 1024) {
+    if (bytes < base) return `${bytes}B`;
+    const units = base === 1000 ? ["B", "kB", "MB", "GB", "TB"] : ["B", "KiB", "MiB", "GiB", "TiB"];
+    let value = bytes, index = 0;
+    while (value >= base && index < units.length - 1) { value /= base; index++; }
+    return `${value.toFixed(value >= 10 ? 0 : 1)}${units[index]}`;
+  }
+
+  const NMAP_FIXTURE = [
+    { port: 22, proto: "tcp", state: "open", service: "ssh", version: "OpenSSH 9.2 (sample)", reason: "syn-ack", rstWindow: 4096, rank: 1 },
+    { port: 80, proto: "tcp", state: "open", service: "http", version: "nginx 1.24 (sample)", reason: "syn-ack", rstWindow: 2048, rank: 2 },
+    { port: 443, proto: "tcp", state: "open", service: "https", version: "nginx 1.24 (sample)", reason: "syn-ack", rstWindow: 1024, rank: 3 },
+    { port: 3306, proto: "tcp", state: "filtered", service: "mysql", version: "", reason: "no-response", rstWindow: null, rank: 4 },
+    { port: 8080, proto: "tcp", state: "closed", service: "http-proxy", version: "", reason: "reset", rstWindow: 0, rank: 5 },
+    { port: 25, proto: "tcp", state: "closed", service: "smtp", version: "", reason: "reset", rstWindow: 0, rank: 6 },
+    { port: 53, proto: "udp", state: "open|filtered", service: "domain", version: "", reason: "no-response", rank: 1 }
+  ];
+
+  function runNmap(rawArgs, white) {
+    const p = parsedCommand("nmap", rawArgs);
+    if (p.error) return fail([...p.error, "도움말: help nmap"]);
+    const { args, flags, options } = p;
+    if (flags.has("-V")) return ok(["Nmap version 7.99 (HACKHUB LAB compatibility profile)"]);
+    if (flags.has("-n") && flags.has("-R")) return fail(["nmap: -n(이름 해석 비활성화)과 -R(이름 해석 강제)은 함께 사용할 수 없습니다."]);
+    if (flags.has("-4") && flags.has("-6")) return fail(["nmap: -4와 -6은 동시에 선택할 수 없습니다."]);
+    const scanModes = ["-sS", "-sT", "-sU", "-sA", "-sW", "-sM", "-sN", "-sF", "-sX", "-sO"].filter(flag => flags.has(flag));
+    if (scanModes.length > 1) return fail([`nmap: 스캔 유형을 하나만 선택하세요: ${scanModes.join(", ")}`]);
+    if (flags.has("-sL") && flags.has("-sn")) return fail(["nmap: -sL과 -sn은 서로 다른 호스트 검색 모드이므로 동시에 지정하지 마세요."]);
+    if (flags.has("-sn") && flags.has("-Pn")) return fail(["nmap: -sn(호스트 검색만)과 -Pn(호스트 검색 생략)은 함께 사용하지 마세요."]);
+    if (flags.has("-p") && flags.has("-p-")) return fail(["nmap: -p PORTS와 -p-는 동시에 사용할 수 없습니다."]);
+    if (flags.has("-p") && (flags.has("-F") || flags.has("--top-ports"))) return fail(["nmap: 이 학습 엔진에서는 -p, -F, --top-ports 중 하나의 포트 선택 방식을 사용하세요."]);
+    if (flags.has("-F") && flags.has("--top-ports")) return fail(["nmap: -F와 --top-ports는 동시에 선택할 수 없습니다."]);
+    if (flags.has("-A") && (flags.has("-sC") || flags.has("-sV") || flags.has("-O"))) {
+      // -A는 해당 기능을 이미 포함하므로 중복 옵션은 허용하되 중복 출력하지 않는다.
+    }
+    if (flags.has("--version-light") && flags.has("--version-all")) return fail(["nmap: --version-light와 --version-all은 함께 사용할 수 없습니다."]);
+    if (flags.has("--version-intensity")) {
+      const err = validateNumeric(options["--version-intensity"], "--version-intensity", 0, 9);
+      if (err) return fail([`nmap: ${err}`]);
+    }
+    if (flags.has("-T")) {
+      const err = validateNumeric(options["-T"], "-T", 0, 5);
+      if (err) return fail([`nmap: ${err}`]);
+    }
+    for (const key of ["--top-ports", "--max-os-tries", "--max-retries"]) {
+      if (flags.has(key)) {
+        const err = validateNumeric(options[key], key, 1, key === "--top-ports" ? 1000 : 10);
+        if (err) return fail([`nmap: ${err}`]);
+      }
+    }
+    for (const key of ["--min-rate", "--max-rate"]) {
+      if (flags.has(key)) { const err = validateNumeric(options[key], key, 1, 1000000); if (err) return fail([`nmap: ${err}`]); }
+    }
+    for (const key of ["--host-timeout", "--scan-delay", "--max-scan-delay", "--stats-every"]) {
+      if (flags.has(key) && !/^\d+(?:ms|s|m|h)$/.test(String(options[key]))) return fail([`nmap: ${key} 값은 10ms, 5s, 1m처럼 지정해야 합니다.`]);
+    }
+    if (flags.has("--min-rate") && flags.has("--max-rate") && Number(options["--min-rate"]) > Number(options["--max-rate"])) return fail(["nmap: --min-rate는 --max-rate보다 클 수 없습니다."]);
+    const targetInfo = onlyTarget(args, "nmap", true);
+    if (targetInfo.error) return fail([targetInfo.error, "예시: nmap -sV -p 22,80,443 training-target.local"]);
+    const target = targetInfo.target;
+    if (white && !state.assessment.scopeApproved) return fail(["화이트햇 절차: 먼저 scope-check --target training-target.local --approval approved를 완료하세요."]);
+
+    if (flags.has("-sL")) return ok([
+      "Starting Nmap list scan (HACKHUB SIMULATION)",
+      `Nmap target list: ${target} (${flags.has("-6") ? "2001:db8::10" : LAB_IP})`,
+      "Host status: not determined by list scan",
+      "Port scan: not performed by -sL",
+      "Name resolution: disabled by -n (if selected); otherwise not performed in this browser fixture",
+      "[SIMULATION] Target enumeration only. No packet or DNS request was sent."
+    ]);
+    if (flags.has("-sn")) return ok([
+      "Starting Nmap host discovery (HACKHUB SIMULATION)",
+      `Nmap report for ${target} (${flags.has("-6") ? "2001:db8::10" : LAB_IP})`,
+      "Host status: up (synthetic discovery fixture)",
+      "Port scan: disabled by -sn",
+      "[SIMULATION] No port table is generated and no packets were sent."
+    ]);
+
+    const selectedScan = scanModes[0] || "default";
+    if (selectedScan === "-sO") {
+      const protocols = [{ number: 1, name: "icmp", state: "supported" }, { number: 6, name: "tcp", state: "supported" }, { number: 17, name: "udp", state: "supported" }, { number: 47, name: "gre", state: "not-observed" }];
+      const lines = ["Starting Nmap IP protocol scan (HACKHUB SIMULATION)", `Nmap report for ${target}`, "PROTO  STATE          NAME", ...protocols.map(row => `${String(row.number).padEnd(6)} ${row.state.padEnd(14)} ${row.name}`), "[SIMULATION] IP protocol records only; no TCP/UDP port table and no packets sent."];
+      return ok(lines);
+    }
+
+    const udpMode = selectedScan === "-sU";
+    const portSpec = flags.has("-p-") ? "1-65535" : options["-p"] || null;
+    let chosen;
+    if (portSpec) {
+      const wanted = new Set();
+      for (const rawPart of String(portSpec).split(",")) {
+        const part = rawPart.trim();
+        const prefix = /^(T|U):/i.exec(part);
+        const proto = prefix ? (prefix[1].toUpperCase() === "U" ? "udp" : "tcp") : (udpMode ? "udp" : "tcp");
+        const spec = prefix ? part.slice(prefix[0].length) : part;
+        if (/^\d+$/.test(spec)) {
+          const n = Number(spec); if (n < 1 || n > 65535) return fail([`nmap: 포트 범위 오류 '${part}' (1~65535)`]);
+          wanted.add(`${proto}:${n}`);
+        } else if (/^\d+-\d+$/.test(spec)) {
+          const [a, b] = spec.split("-").map(Number);
+          if (a < 1 || b > 65535 || a > b) return fail([`nmap: 포트 범위 오류 '${part}' (1~65535, 시작값 ≤ 끝값)`]);
+          NMAP_FIXTURE.forEach(row => { if (row.proto === proto && row.port >= a && row.port <= b) wanted.add(`${proto}:${row.port}`); });
+        } else return fail([`nmap: 잘못된 포트 지정 '${part}'. 예: -p 80 또는 -p 22,80,443`]);
+      }
+      chosen = NMAP_FIXTURE.filter(row => wanted.has(`${row.proto}:${row.port}`));
+    } else if (flags.has("-F")) {
+      chosen = NMAP_FIXTURE.filter(row => row.rank <= 3 && row.proto === (udpMode ? "udp" : "tcp"));
+    } else if (flags.has("--top-ports")) {
+      const count = Number(options["--top-ports"]);
+      chosen = NMAP_FIXTURE.filter(row => row.proto === (udpMode ? "udp" : "tcp") && row.rank <= count);
+    } else {
+      chosen = NMAP_FIXTURE.filter(row => row.proto === (udpMode ? "udp" : "tcp"));
+    }
+
+    if (options["--exclude-ports"]) {
+      const excluded = new Set();
+      for (const part of String(options["--exclude-ports"]).split(",")) {
+        const item = part.trim();
+        const prefix = /^(T|U):/i.exec(item);
+        const proto = prefix ? (prefix[1].toUpperCase() === "U" ? "udp" : "tcp") : (udpMode ? "udp" : "tcp");
+        const spec = prefix ? item.slice(prefix[0].length) : item;
+        if (/^\d+$/.test(spec)) {
+          const n = Number(spec); if (n < 1 || n > 65535) return fail([`nmap: 제외 포트 '${item}'는 1~65535 범위여야 합니다.`]);
+          excluded.add(`${proto}:${n}`);
+        }
+        else if (/^\d+-\d+$/.test(spec)) {
+          const [a, b] = spec.split("-").map(Number);
+          if (a < 1 || b > 65535 || a > b) return fail([`nmap: 잘못된 제외 포트 범위 '${item}'`]);
+          NMAP_FIXTURE.forEach(row => { if (row.proto === proto && row.port >= a && row.port <= b) excluded.add(`${proto}:${row.port}`); });
+        } else return fail([`nmap: 잘못된 제외 포트 '${item}'`]);
+      }
+      chosen = chosen.filter(row => !excluded.has(`${row.proto}:${row.port}`));
+    }
+
+    // Nmap scan methods have different state semantics. These are synthetic response fixtures, not live probes.
+    const ackScan = selectedScan === "-sA";
+    const windowScan = selectedScan === "-sW";
+    const flagScan = ["-sM", "-sN", "-sF", "-sX"].includes(selectedScan);
+    const stateScan = ackScan || windowScan || flagScan;
+    if (ackScan) {
+      // ACK scan cannot determine open vs closed: an RST means unfiltered.
+      chosen = chosen.map(row => ({ ...row, state: row.state === "filtered" ? "filtered" : "unfiltered", version: "" }));
+    } else if (windowScan) {
+      // Window scan classifies a received RST using the synthetic TCP window field.
+      chosen = chosen.map(row => ({
+        ...row,
+        state: row.state === "filtered" || row.rstWindow === null ? "filtered" : row.rstWindow > 0 ? "open" : "closed",
+        version: ""
+      }));
+    } else if (flagScan) {
+      // RFC-style NULL/FIN/Xmas/Maimon sample: silence => open|filtered; RST => closed; ICMP reject => filtered.
+      chosen = chosen.map(row => ({
+        ...row,
+        state: row.state === "filtered" ? "filtered" : row.state === "closed" ? "closed" : "open|filtered",
+        version: ""
+      }));
+    }
+    if (flags.has("--open")) chosen = chosen.filter(row => ["open", "open|filtered"].includes(row.state));
+
+    const versionRequested = flags.has("-sV") || flags.has("-A");
+    const osRequested = flags.has("-O") || flags.has("-A");
+    if (white && versionRequested && !stateScan && !udpMode && chosen.some(row => row.port === 22 || row.port === 80 || row.port === 443)) {
+      const explicitHasThree = [22, 80, 443].every(port => chosen.some(row => row.port === port && row.proto === "tcp"));
+      if (explicitHasThree) state.assessment.nmapReviewed = true;
+    }
+    const ip = flags.has("-6") ? "2001:db8::10" : LAB_IP;
+    const scanLabel = ({ "-sS": "TCP SYN scan", "-sT": "TCP connect scan", "-sU": "UDP scan", "-sA": "TCP ACK scan", "-sW": "TCP Window scan", "-sM": "TCP Maimon scan", "-sN": "TCP Null scan", "-sF": "TCP FIN scan", "-sX": "TCP Xmas scan" })[selectedScan] || "default TCP scan";
+    const portLabel = portSpec ? `explicit ${portSpec}` : flags.has("-F") ? "fast profile (static sample subset)" : flags.has("--top-ports") ? `top ${options["--top-ports"]} among fixture rank` : "default top-ports profile (only stored fixture rows shown)";
+    const lines = [
+      "Starting Nmap (HACKHUB LAB v11 · SIMULATION)",
+      `Nmap report for ${target} (${ip})`,
+      `Scan type: ${scanLabel}`,
+      `Options parsed: ${getOptionSummary(p.parsed)}`,
+      `Port selection: ${portLabel}`,
+      portSpec || flags.has("-F") || flags.has("--top-ports") ? "Fixture coverage: only matching records stored in the local training dataset are displayed; omitted port states are unknown." : "Fixture coverage: compact sample only; this is not Nmap’s complete default top-1000 port database.",
+      flags.has("-Pn") ? "Host discovery: skipped by -Pn; requested scan stages remain selected." : "Host discovery: synthetic host-up fixture."
+    ];
+    if (flags.has("-n")) lines.push("Name resolution: disabled by -n.");
+    else if (flags.has("-R")) lines.push(`Name resolution: forced; fixture name=${target} (no DNS lookup).`);
+    if (flags.has("-T")) lines.push(`Timing template: T${options["-T"]}; display metadata only, no timing activity.`);
+    if (ackScan) lines.push("State interpretation: ACK scan reports unfiltered/filtered reachability; it does not identify open versus closed ports.");
+    if (windowScan) lines.push("State interpretation: sample RST window values distinguish open (non-zero) from closed (zero); this fingerprint is OS-dependent.");
+    if (flagScan) lines.push("State interpretation: silence is shown as open|filtered, RST as closed, and ICMP rejection as filtered in this RFC-style fixture.");
+    if (!chosen.length) lines.push("No records in the local fixture match this port selection. This does not mean all unlisted ports are closed.");
+    if (versionRequested) lines.push("PORT     STATE          SERVICE       VERSION");
+    else lines.push("PORT     STATE          SERVICE");
+    for (const row of chosen) {
+      const canVersion = versionRequested && row.state === "open" && !stateScan;
+      lines.push(`${String(row.port).padStart(5)}/${row.proto} ${row.state.padEnd(14)} ${row.service.padEnd(13)}${canVersion ? (row.version || "version not identified") : ""}`);
+      if (flags.has("--reason")) lines.push(`        reason: ${row.reason} (synthetic fixture reason)`);
+    }
+    if (osRequested) {
+      const hasOpen = chosen.some(row => row.proto === "tcp" && row.state === "open");
+      const hasClosed = chosen.some(row => row.proto === "tcp" && row.state === "closed");
+      lines.push("OS detection: requested by -O/-A (synthetic estimate only)");
+      lines.push(hasOpen && hasClosed ? "OS guess: Linux-like training image; confidence is illustrative, not measured." : "OS guess: inconclusive; fixture does not contain enough open/closed TCP evidence.");
+      if (flags.has("--osscan-guess")) lines.push("OS guess mode: additional candidate labels may be shown only where the fixture supports them.");
+      if (flags.has("--osscan-limit") && !(hasOpen && hasClosed)) lines.push("--osscan-limit: skipped because fixture evidence is insufficient.");
+    }
+    if (versionRequested && flags.has("--version-intensity")) lines.push(`Version probe intensity: ${options["--version-intensity"]}/9 (synthetic display profile).`);
+    if (flags.has("--version-trace")) lines.push("Version trace: parser selected the fixed service-identification explanation; no probes were sent.");
+    if (flags.has("--allports")) lines.push("--allports: version detection is not restricted by the default excluded-port list in this fixture.");
+    if (flags.has("--resolve-all")) lines.push("--resolve-all: one stored address exists for this training hostname; no additional resolved addresses are available.");
+    if (flags.has("--max-os-tries")) lines.push(`OS detection retry cap: ${options["--max-os-tries"]} (metadata only; no retries performed).`);
+    if (flags.has("--max-retries")) lines.push(`Probe retry cap: ${options["--max-retries"]} (metadata only; no probes sent).`);
+    if (flags.has("--min-rate") || flags.has("--max-rate")) lines.push(`Rate bounds: min=${options["--min-rate"] || "default"} · max=${options["--max-rate"] || "default"} (display only; no traffic generated).`);
+    for (const key of ["--host-timeout", "--scan-delay", "--max-scan-delay"]) if (flags.has(key)) lines.push(`${key}: ${options[key]} (display-only timing parameter; no timer or scan executed).`);
+    if (versionRequested && flags.has("--version-light")) lines.push("Version profile: light (equivalent profile label level 2).");
+    if (versionRequested && flags.has("--version-all")) lines.push("Version profile: all (equivalent profile label level 9).");
+    if ((flags.has("--version-intensity") || flags.has("--version-light") || flags.has("--version-all")) && !versionRequested) lines.push("Version options have no effect without -sV or -A; no VERSION data was generated.");
+    if (flags.has("-sC") || flags.has("-A")) lines.push("NSE section: safe static configuration observations only; no NSE scripts or payloads executed.");
+    if (flags.has("-A") || flags.has("--traceroute")) lines.push("TRACEROUTE (synthetic): 192.0.2.1 → 198.51.100.1 → 192.0.2.10. No packets sent.");
+    if (flags.has("--packet-trace")) lines.push("[SIMULATED TRACE] Example event labels only. No packet was constructed or transmitted.");
+    if (flags.has("--osscan-guess") && !osRequested) lines.push("--osscan-guess has no effect without -O or -A.");
+    if (flags.has("--stats-every")) lines.push(`Statistics preview interval: ${options["--stats-every"]}; one static summary is shown.`);
+    if (flags.has("-r")) lines.push("Port ordering: ascending (the displayed result table is sorted; scan scheduling is not simulated).");
+    if (flags.has("-v") || flags.has("-vv")) lines.push(`Verbosity: ${flags.has("-vv") ? "level 2" : "level 1"}; ${chosen.length} fixture row(s).`);
+    if (flags.has("-d")) lines.push("Debug: option parser and fixture selection completed.");
+    lines.push("[SIMULATION] Synthetic local records only. No network, DNS, process, or packet activity occurred.");
+    return ok(lines);
+  }
+
+  const SOCKETS = [
+    { proto: "tcp", family: 4, state: "LISTEN", recv: 0, send: 128, local: "0.0.0.0:22", peer: "0.0.0.0:*", process: "sshd", uid: 0, inode: 10022, mem: "skmem:(r0,w128)", timer: "timer:(on,10sec,0)", internal: "rto:204 rtt:0.4/0.1" },
+    { proto: "tcp", family: 4, state: "LISTEN", recv: 0, send: 511, local: "0.0.0.0:80", peer: "0.0.0.0:*", process: "nginx", uid: 33, inode: 10080, mem: "skmem:(r0,w511)", timer: "timer:(on,20sec,0)", internal: "rto:204 rtt:0.3/0.1" },
+    { proto: "tcp", family: 4, state: "LISTEN", recv: 0, send: 511, local: "0.0.0.0:443", peer: "0.0.0.0:*", process: "nginx", uid: 33, inode: 10443, mem: "skmem:(r0,w511)", timer: "timer:(on,20sec,0)", internal: "rto:204 rtt:0.3/0.1" },
+    { proto: "udp", family: 4, state: "UNCONN", recv: 0, send: 0, local: "127.0.0.1:53", peer: "0.0.0.0:*", process: "dns-cache", uid: 101, inode: 10053, mem: "skmem:(r0,w0)", timer: "", internal: "" },
+    { proto: "tcp", family: 4, state: "ESTAB", recv: 0, send: 0, local: "192.0.2.25:52144", peer: "192.0.2.10:443", process: "analyst-client", uid: 1001, inode: 52144, mem: "skmem:(r1024,w4096)", timer: "timer:(keepalive,30sec,0)", internal: "rto:200 rtt:1.2/0.2" },
+    { proto: "tcp", family: 6, state: "LISTEN", recv: 0, send: 256, local: "[2001:db8::10]:8443", peer: "[::]:*", process: "api-gateway", uid: 1002, inode: 18443, mem: "skmem:(r0,w256)", timer: "timer:(on,15sec,0)", internal: "rto:204 rtt:0.5/0.1" },
+    { proto: "udp", family: 6, state: "UNCONN", recv: 0, send: 0, local: "[::1]:5353", peer: "[::]:*", process: "mdns", uid: 101, inode: 15353, mem: "skmem:(r0,w0)", timer: "", internal: "" },
+    { proto: "unix", family: 0, state: "ESTAB", recv: 0, send: 0, local: "@/run/app.sock", peer: "@/run/worker.sock", process: "app-server", uid: 1002, inode: 20001, mem: "skmem:(r256,w256)", timer: "", internal: "" }
+  ];
+
+  function runIp(rawArgs, white) {
+    const p = parsedCommand("ip", rawArgs);
+    if (p.error) return fail([...p.error, "도움말: help ip"]);
+    const { args, flags, options } = p;
+    if (flags.has("-V")) return ok(["ip utility, iproute2 compatibility profile (HACKHUB v11)"]);
+    if (flags.has("-4") && flags.has("-6")) return fail(["ip: -4와 -6은 함께 지정할 수 없습니다."]);
+    if (flags.has("-c") && !["always", "auto", "never"].includes(String(options["-c"] || "always"))) return fail(["ip: --color 값은 always, auto, never 중 하나여야 합니다."]);
+    // iproute2 ignores --color when JSON output is requested; --pretty only affects JSON.
+    if (flags.has("-j") && flags.has("-c")) return runIp(rawArgs.filter(x => x !== "-c"), white);
+    if (flags.has("-p") && !flags.has("-j")) return runIp(rawArgs.filter(x => x !== "-p"), white);
+    const objectAliases = { a: "address", addr: "address", address: "address", l: "link", link: "link", r: "route", route: "route", n: "neigh", neigh: "neigh", neighbor: "neigh", monitor: "monitor" };
+    const objectIndex = args.findIndex(token => Object.prototype.hasOwnProperty.call(objectAliases, token.toLowerCase()));
+    if (objectIndex < 0) return fail(["ip [ OPTIONS ] OBJECT { COMMAND | help }", "예: ip a · ip -br addr show · ip -j -p addr show · ip route show"]);
+    const object = objectAliases[args[objectIndex].toLowerCase()];
+    const action = (args[objectIndex + 1] || "show").toLowerCase();
+    if (!["show", "list", "get"].includes(action) && object !== "monitor") return fail([`ip ${object}: 이 학습용 엔진은 show/list 하위 명령만 지원합니다.`, `예: ip ${object} show`]);
+    const ns = options["-n"];
+    if (ns && !["default", "lab"].includes(String(ns))) return fail([`ip: 네임스페이스 '${ns}'는 fixture에 없습니다. 사용 가능: default, lab`]);
+    if (flags.has("-0") && (flags.has("-4") || flags.has("-6") || options["-f"])) return fail(["ip: -0/link family와 inet/inet6 family는 동시에 선택할 수 없습니다."]);
+    if (flags.has("-4") && options["-f"] && options["-f"] !== "inet") return fail(["ip: -4와 -f FAMILY 값이 서로 충돌합니다."]);
+    if (flags.has("-6") && options["-f"] && options["-f"] !== "inet6") return fail(["ip: -6와 -f FAMILY 값이 서로 충돌합니다."]);
+    const family = flags.has("-4") ? "inet" : flags.has("-6") ? "inet6" : flags.has("-0") ? "link" : options["-f"] || "all";
+    if (family !== "all" && !["inet", "inet6", "link"].includes(family)) return fail([`ip: 지원되지 않는 주소 계열 '${family}'`]);
+    if (white && object === "address" && !ns) state.assessment.networkReviewed = true;
+    const statBase = flags.has("-iec") ? 1024 : 1000;
+    const prettyStat = bytes => (flags.has("-h") || flags.has("-iec")) ? humanBytes(bytes, statBase) : String(bytes);
+    const prefix = ns ? `[netns ${ns}] ` : "";
+    const interfaces = [
+      { ifindex: 1, ifname: "lo", flags: "<LOOPBACK,UP,LOWER_UP>", mtu: 65536, state: "UNKNOWN", qdisc: "noqueue", addr: [{ family: "inet", local: "127.0.0.1", prefixlen: 8, scope: "host" }, { family: "inet6", local: "::1", prefixlen: 128, scope: "host" }], rx: 1200, tx: 1200, bytesRx: 98304, bytesTx: 98304 },
+      { ifindex: 2, ifname: "eth0", flags: "<BROADCAST,MULTICAST,UP,LOWER_UP>", mtu: 1500, state: "UP", qdisc: "fq_codel", addr: [{ family: "inet", local: ns === "lab" ? "198.51.100.25" : "192.0.2.25", prefixlen: 24, scope: "global" }, { family: "inet6", local: "2001:db8::25", prefixlen: 64, scope: "global" }], rx: 18420, tx: 16221, bytesRx: 2457812, bytesTx: 1984200 },
+      { ifindex: 3, ifname: "wlan0", flags: "<BROADCAST,MULTICAST>", mtu: 1500, state: "DOWN", qdisc: "noop", addr: [], rx: 0, tx: 0, bytesRx: 0, bytesTx: 0 }
+    ];
+    if (object === "address") {
+      if (args.length > objectIndex + 2) return fail([`ip address ${action}: 이 학습 프로필은 추가 객체 선택자를 지원하지 않습니다: ${args.slice(objectIndex + 2).join(" ")}`]);
+      const filteredInterfaces = interfaces.map(item => ({ ...item, addr: item.addr.filter(addr => family === "all" || family === "link" || addr.family === family) }));
+      if (family === "link") filteredInterfaces.forEach(item => item.addr = []);
+      const displayIp = value => flags.has("-r") ? ({ "192.0.2.25": "analyst-host.training.local", "2001:db8::25": "analyst-v6.training.local", "127.0.0.1": "localhost", "::1": "localhost" }[value] || value) : value;
+      const colorMode = options["-c"] || "always";
+      const colorEnabled = flags.has("-c") && colorMode !== "never"; // auto is enabled in this virtual terminal.
+      const paint = (value, code) => colorEnabled ? `\u001b[${code}m${value}\u001b[0m` : value;
+      const stateLabel = value => value === "UP" ? paint(value, "01;32") : value === "DOWN" ? paint(value, "01;31") : paint(value, "33");
+      const data = filteredInterfaces.map(item => ({ ifindex: item.ifindex, ifname: item.ifname, flags: item.flags, mtu: item.mtu, qdisc: item.qdisc, operstate: item.state, addr_info: item.addr.map(addr => ({ family: addr.family, local: displayIp(addr.local), prefixlen: addr.prefixlen, scope: addr.scope })) }));
+      if (flags.has("-j")) return ok([JSON.stringify(data, null, flags.has("-p") ? 2 : 0), `[SIMULATION] ip address ${action} · ${prefix || "default namespace"}`]);
+      if (flags.has("-br")) {
+        const rows = ["IFACE  STATE    ADDRESS"];
+        filteredInterfaces.forEach(item => rows.push(`${item.ifname.padEnd(6)} ${stateLabel(item.state).padEnd(8)} ${item.addr.map(a => `${displayIp(a.local)}/${a.prefixlen}`).join(" ") || "-"}`));
+        if (flags.has("-s")) filteredInterfaces.forEach(item => rows.push(`       RX ${item.rx} packets (${prettyStat(item.bytesRx)} bytes) · TX ${item.tx} packets (${prettyStat(item.bytesTx)} bytes)`));
+        return ok([prefix + rows[0], ...rows.slice(1), "[SIMULATION] Synthetic interface inventory only."]);
+      }
+      const lines = [];
+      if (flags.has("-iec") && !flags.has("-s")) lines.push("-iec: 인식된 옵션이지만 -s/--stats가 없어 이 출력에는 적용할 통계 단위가 없습니다.");
+      const oneLineRows = [];
+      filteredInterfaces.forEach(item => {
+        lines.push(`${item.ifindex}: ${item.ifname}: ${item.flags} mtu ${item.mtu} qdisc ${item.qdisc} state ${stateLabel(item.state)} group default qlen ${item.ifname === "lo" ? 1000 : 1000}`);
+        if (flags.has("-o")) {
+          if (item.addr.length) item.addr.forEach(a => oneLineRows.push(`${item.ifindex}: ${item.ifname} ${a.family} ${displayIp(a.local)}/${a.prefixlen} scope ${a.scope}`));
+          else oneLineRows.push(`${item.ifindex}: ${item.ifname}: ${item.flags} mtu ${item.mtu} state ${item.state}`);
+        } else item.addr.forEach(a => lines.push(`    ${a.family} ${displayIp(a.local)}/${a.prefixlen} scope ${a.scope} ${item.ifname}`));
+        if (flags.has("-s")) {
+          const stats = [`RX: ${item.rx} packets ${prettyStat(item.bytesRx)} bytes 0 errors 0 dropped 0`, `TX: ${item.tx} packets ${prettyStat(item.bytesTx)} bytes 0 errors 0 dropped 0`];
+          if (flags.has("-o")) oneLineRows.push(`${item.ifname} ${stats.join(" · ")}`); else lines.push(...stats.map(row => `    ${row}`));
+        }
+        if (flags.has("-d")) {
+          const detail = `link/ether ${item.ifname === "lo" ? "00:00:00:00:00:00" : "02:00:00:00:00:10"} brd ff:ff:ff:ff:ff:ff`;
+          if (flags.has("-o")) oneLineRows.push(`${item.ifname} ${detail}`); else lines.push(`    ${detail}`);
+        }
+      });
+      if (flags.has("-a")) lines.push("-a/--all: all address objects are included; the default address-show fixture already contains every stored interface.");
+      if (flags.has("-r")) lines.push("-r/--resolve: local address labels used; no DNS lookup occurs.");
+      if (flags.has("-o")) return ok([prefix + oneLineRows.join("\n"), "[SIMULATION] No kernel interface was queried."]);
+      return ok([prefix + lines.join("\n"), "[SIMULATION] No kernel interface was queried."]);
+    }
+    if (object === "link") {
+      if (args.length > objectIndex + 2) return fail([`ip link ${action}: 이 학습 프로필은 추가 객체 선택자를 지원하지 않습니다: ${args.slice(objectIndex + 2).join(" ")}`]);
+      const data = interfaces.map(item => ({ ifindex: item.ifindex, ifname: item.ifname, flags: item.flags, mtu: item.mtu, operstate: item.state, address: item.ifname === "lo" ? "00:00:00:00:00:00" : "02:00:00:00:00:10" }));
+      if (flags.has("-j")) return ok([JSON.stringify(data, null, flags.has("-p") ? 2 : 0), "[SIMULATION] Synthetic link inventory."]);
+      const colorMode = options["-c"] || "always";
+      const colorEnabled = flags.has("-c") && colorMode !== "never";
+      const paintState = value => !colorEnabled ? value : value === "UP" ? `\u001b[01;32m${value}\u001b[0m` : value === "DOWN" ? `\u001b[01;31m${value}\u001b[0m` : `\u001b[33m${value}\u001b[0m`;
+      if (flags.has("-br")) return ok(["IFACE  STATE    MTU", ...interfaces.map(item => `${item.ifname.padEnd(6)} ${paintState(item.state).padEnd(8)} ${item.mtu}`)]);
+      const rows = [];
+      interfaces.forEach(item => {
+        rows.push(`${item.ifindex}: ${item.ifname}: ${item.flags} mtu ${item.mtu} qdisc ${item.qdisc} state ${paintState(item.state)}`);
+        if (flags.has("-s")) rows.push(`    RX: ${item.rx} packets ${prettyStat(item.bytesRx)} bytes 0 errors 0 dropped 0`, `    TX: ${item.tx} packets ${prettyStat(item.bytesTx)} bytes 0 errors 0 dropped 0`);
+        if (flags.has("-d")) rows.push(`    link/ether ${item.ifname === "lo" ? "00:00:00:00:00:00" : "02:00:00:00:00:10"} brd ff:ff:ff:ff:ff:ff`);
+      });
+      if (flags.has("-a")) rows.push("-a/--all: all link objects in the fixture are included.");
+      if (flags.has("-r")) rows.push("-r/--resolve: fixture name labels only; no DNS query.");
+      return ok(flags.has("-o") ? [rows.join(" ").replace(/\s{2,}/g, " ")] : rows);
+    }
+    if (object === "route") {
+      if (action === "get") {
+        const destination = args[objectIndex + 2];
+        if (!destination) return fail(["ip route get: 목적지 주소가 필요합니다. 예: ip route get 192.0.2.10"]);
+        if (!["192.0.2.10", "2001:db8::10", "192.0.2.25", "2001:db8::25"].includes(destination)) return fail([`ip route get: '${destination}'은 이 훈련 라우팅 표에 없습니다.`]);
+        const ipv6 = destination.includes(":");
+        if ((ipv6 && family === "inet") || (!ipv6 && family === "inet6")) return fail(["ip route get: 목적지 주소 계열과 -4/-6/-f 선택이 일치하지 않습니다."]);
+        const route = ipv6 ? `2001:db8::1 dev eth0 src 2001:db8::25` : `192.0.2.1 dev eth0 src 192.0.2.25`;
+        const namedRoute = flags.has("-r") ? route.replace("192.0.2.1", "gateway.training.local").replace("2001:db8::1", "gateway-v6.training.local") : route;
+        return ok([`${destination} via ${namedRoute} cache`, "[SIMULATION] Route lookup is resolved from the fixed local table; no kernel route lookup occurred."]);
+      }
+      if (args.length > objectIndex + 2) return fail([`ip route ${action}: 지원하지 않는 추가 인수 '${args.slice(objectIndex + 2).join(" ")}'`]);
+      const rows = family === "inet6" ? ["default via 2001:db8::1 dev eth0 metric 100", "2001:db8::/64 dev eth0 proto kernel metric 256"] : ["default via 192.0.2.1 dev eth0 proto static metric 100", "192.0.2.0/24 dev eth0 proto kernel scope link src 192.0.2.25"];
+      if (flags.has("-r")) {
+        const resolvedRows = rows.map(line => line.replace("192.0.2.1", "gateway.training.local").replace("2001:db8::1", "gateway-v6.training.local").replace("192.0.2.25", "analyst-host.training.local"));
+        if (flags.has("-j")) return ok([JSON.stringify(resolvedRows.map(dst => ({ route: dst, resolved: true })), null, flags.has("-p") ? 2 : 0), "[SIMULATION] Names are fixture labels; no DNS lookup occurred."]);
+        return ok((flags.has("-o") ? [prefix + resolvedRows.join(" ")] : resolvedRows.map(line => prefix + line)).concat("[SIMULATION] Name resolution uses fixture labels only; no DNS lookup occurred."));
+      }
+      if (flags.has("-j")) return ok([JSON.stringify(rows.map(dst => ({ dst: dst.split(" ")[0], dev: "eth0", protocol: "static" })), null, flags.has("-p") ? 2 : 0)]);
+      return ok((flags.has("-o") ? [prefix + rows.join(" ")] : rows.map(line => prefix + line)).concat("[SIMULATION] Synthetic routing fixture."));
+    }
+    if (object === "neigh") {
+      const rows = [{ dst: "192.0.2.1", dev: "eth0", lladdr: "02:00:00:00:00:01", state: "REACHABLE" }, { dst: "192.0.2.53", dev: "eth0", lladdr: "02:00:00:00:00:53", state: "STALE" }];
+      if (flags.has("-j")) return ok([JSON.stringify(rows, null, flags.has("-p") ? 2 : 0)]);
+      return ok((flags.has("-br") ? ["ADDRESS DEV STATE", ...rows.map(row => `${row.dst} ${row.dev} ${row.state}`)] : rows.map(row => `${row.dst} dev ${row.dev} lladdr ${row.lladdr} ${row.state}`)).concat("[SIMULATION] Synthetic neighbor table."));
+    }
+    if (object === "monitor") return ok(["RTNETLINK sample event: eth0 state UP", "[SIMULATION] One stored event only; no live monitoring is performed."]);
+    return fail([`ip: ${object} is not implemented in this learning profile.`]);
+  }
+
+  function runSockets(command, rawArgs) {
+    const p = parsedCommand(command, rawArgs);
+    if (p.error) return fail([...p.error, `도움말: help ${command}`]);
+    const { flags, args } = p;
+    const familyFiltered = rows => rows.filter(row => !flags.has("-4") && !flags.has("-6") || (flags.has("-4") && row.family === 4) || (flags.has("-6") && row.family === 6));
+    if (flags.has("-4") && flags.has("-6")) return fail([`${command}: -4와 -6은 동시에 사용할 수 없습니다.`]);
+    if (command === "ss" && flags.has("-s")) return ok(["Total: 8 (kernel fixture)", "TCP: 5 (estab 1, closed 0, orphaned 0, timewait 0)", "UDP: 2", "UNIX: 1", "[SIMULATION] Aggregate counts from the fixed socket dataset."]);
+    if (command === "netstat") {
+      if (flags.has("-r")) return flags.has("-6")
+        ? ok(["Kernel IPv6 routing table (SIMULATION)", "Destination             Next Hop              Iface", "::/0                    2001:db8::1           eth0", "2001:db8::/64            ::                    eth0"])
+        : ok(["Kernel IP routing table (SIMULATION)", "Destination     Gateway       Genmask         Flags Iface", "default         192.0.2.1     0.0.0.0         UG    eth0", "192.0.2.0       255.255.255.0 0.0.0.0       U     eth0"]);
+      if (flags.has("-i")) return ok(["Kernel Interface table (SIMULATION)", "Iface  MTU   RX-OK RX-ERR RX-DRP TX-OK TX-ERR TX-DRP", "lo     65536 1200  0      0      1200  0      0", "eth0   1500  18420 0     0      16221 0      0", `Address family filter: ${flags.has("-4") ? "IPv4" : flags.has("-6") ? "IPv6" : "all"}; link counters are aggregated in this fixture.`]);
+      if (flags.has("-g")) return ok(["IPv4/IPv6 Multicast Group Membership (SIMULATION)", "Interface  RefCnt  Group", ...(flags.has("-6") ? ["lo         1       ff02::fb"] : flags.has("-4") ? ["eth0       1       224.0.0.251"] : ["eth0       1       224.0.0.251", "lo         1       ff02::fb"])]);
+      if (flags.has("-s")) return ok(["Protocol statistics (SIMULATION)", flags.has("-6") ? "IPv6: InReceives 4200 · InDelivers 4188 · errors 0" : flags.has("-4") ? "IPv4: InReceives 18000 · InDelivers 17980 · errors 0" : "Ip: Forwarding 0 · InReceives 18000 · InDelivers 17980", "TCP: active opens 42 · failed attempts 3 · segments received 1820", "UDP: datagrams received 91 · no socket 2 · errors 0"]);
+    }
+    let rows = familyFiltered(SOCKETS);
+    const protoFlags = ["-t", "-u", "-x", "-w"].filter(flag => flags.has(flag));
+    if (protoFlags.length) {
+      const protoSet = new Set(protoFlags.map(flag => ({ "-t": "tcp", "-u": "udp", "-x": "unix", "-w": "raw" })[flag]));
+      rows = rows.filter(row => protoSet.has(row.proto));
+    }
+    if (flags.has("-l")) rows = rows.filter(row => row.state === "LISTEN" || (row.proto === "udp" && row.state === "UNCONN"));
+    else if (!flags.has("-a")) rows = rows.filter(row => row.state !== "LISTEN");
+    if (flags.has("-p") && command === "ss") { /* process column appended below */ }
+    const numeric = flags.has("-n");
+    const displayAddr = value => {
+      if (numeric) return value;
+      let shown = value.replace(/:22(?=$|\*)/, ":ssh").replace(/:80(?=$|\*)/, ":http").replace(/:443(?=$|\*)/, ":https").replace(/:53(?=$|\*)/, ":domain");
+      if (flags.has("-r")) shown = shown.replace("192.0.2.10", "training-target.local").replace("192.0.2.25", "analyst-host.local").replace("192.0.2.1", "gateway.local");
+      return shown;
+    };
+    if (command === "netstat") {
+      const header = "Proto Recv-Q Send-Q Local Address           Foreign Address         State";
+      const lines = flags.has("-H") ? [] : [header];
+      for (const row of rows) {
+        const proto = row.proto === "tcp" ? "tcp" : row.proto === "udp" ? "udp" : row.proto;
+        const local = displayAddr(row.local).padEnd(23);
+        const peer = displayAddr(row.peer).padEnd(23);
+        const process = flags.has("-p") ? ` ${row.process}/${row.proto === "tcp" ? 500 + row.uid : 200 + row.uid}` : "";
+        const ext = flags.has("-e") ? ` uid:${row.uid} inode:${row.inode}` : "";
+        lines.push(`${proto.padEnd(5)} ${String(row.recv).padEnd(7)} ${String(row.send).padEnd(7)} ${local} ${peer} ${row.state}${process}${ext}`);
+      }
+      if (flags.has("-c")) lines.push("-c: one snapshot rendered; continuous refresh is not simulated.");
+      if (flags.has("-W")) lines.push("-W: wide address fields are not truncated; the stored sample already fits the display width.");
+      if (flags.has("-r")) lines.push("-r: host and service labels use local fixture names only; no DNS/service database lookup occurred.");
+      if (!rows.length) lines.push("(no matching socket records)");
+      return ok(lines.concat("[SIMULATION] Read-only synthetic socket table."));
+    }
+    const headers = ["Netid", "State", "Recv-Q", "Send-Q", "Local Address:Port", "Peer Address:Port"];
+    if (flags.has("-p")) headers.push("Process");
+    if (flags.has("-e")) headers.push("UID/Inode");
+    if (flags.has("-m")) headers.push("Memory");
+    if (flags.has("-o")) headers.push("Timer");
+    if (flags.has("-i")) headers.push("TCP-Info");
+    const lines = flags.has("-H") ? [] : [headers.join("  ")];
+    for (const row of rows) {
+      const cols = [row.proto, row.state, row.recv, row.send, displayAddr(row.local), displayAddr(row.peer)];
+      if (flags.has("-p")) cols.push(`${row.process} (pid=${row.inode % 1000 + 100})`);
+      if (flags.has("-e")) cols.push(`uid:${row.uid} ino:${row.inode}`);
+      if (flags.has("-m")) cols.push(row.mem);
+      if (flags.has("-o")) cols.push(row.timer || "-");
+      if (flags.has("-i")) cols.push(row.internal || "-");
+      lines.push(cols.join("  "));
+    }
+    if (!rows.length) lines.push("(no matching socket records)");
+    if (!flags.has("-a") && !flags.has("-l")) lines.push("Default selection: established sockets only; use -a for all sockets or -l for listening sockets.");
+    if (flags.has("-O")) lines.push("-O/--oneline: each socket record is kept on one line.");
+    if (flags.has("-r")) lines.push("-r: name resolution is represented by service labels in this fixture; no DNS lookup occurred.");
+    return ok(lines.concat("[SIMULATION] Read-only synthetic socket table."));
+  }
+
+  function runPing(rawArgs) {
+    const p = parsedCommand("ping", rawArgs);
+    if (p.error) return fail([...p.error, "사용법: ping [OPTIONS] DESTINATION"]);
+    const { args, flags, options } = p;
+    if (flags.has("-4") && flags.has("-6")) return fail(["ping: -4와 -6은 동시에 사용할 수 없습니다."]);
+    const targetInfo = onlyTarget(args, "ping", true);
+    if (targetInfo.error) return fail([targetInfo.error]);
+    const target = targetInfo.target;
+    const count = options["-c"] === undefined ? null : Number(options["-c"]);
+    if (count !== null) { const err = validateNumeric(count, "-c", 1, 100); if (err) return fail([`ping: ${err}`]); }
+    const size = options["-s"] === undefined ? 56 : Number(options["-s"]);
+    const sizeErr = validateNumeric(size, "-s", 0, 65507);
+    if (sizeErr) return fail([`ping: ${sizeErr}`]);
+    for (const [key, min, max, float] of [["-i", 0.2, 60, true], ["-W", 1, 120, false], ["-w", 1, 3600, false], ["-t", 1, 255, false], ["-S", 1, 4194304, false]]) {
+      if (options[key] !== undefined) { const err = validateNumeric(options[key], key, min, max, float); if (err) return fail([`ping: ${err}`]); }
+    }
+    if (options["-I"] !== undefined && !["eth0", "lo", "192.0.2.25", "127.0.0.1"].includes(String(options["-I"]))) return fail([`ping: -I 값 '${options["-I"]}'은 훈련 인터페이스/주소가 아닙니다. eth0, lo, 192.0.2.25, 127.0.0.1 중 선택하세요.`]);
+    if (options["-p"] !== undefined && !/^[0-9a-f]{0,16}$/i.test(String(options["-p"]))) return fail(["ping: -p 패턴은 최대 16자리 16진수 문자열이어야 합니다."]);
+    if (options["-Q"] !== undefined) {
+      const q = String(options["-Q"]);
+      const qValue = /^0x[0-9a-f]{1,2}$/i.test(q) ? parseInt(q.slice(2), 16) : /^\d+$/.test(q) ? Number(q) : NaN;
+      if (!Number.isInteger(qValue) || qValue < 0 || qValue > 255) return fail(["ping: -Q TOS/traffic-class 값은 0~255 또는 0x00~0xff이어야 합니다."]);
+    }
+    const previewCount = count === null ? 4 : count;
+    const family = flags.has("-6") ? "IPv6" : "IPv4";
+    const address = flags.has("-6") ? "2001:db8::10" : LAB_IP;
+    let rows = [`PING ${target} (${address}) (${family}, ${size} data bytes) [SIMULATION]`];
+    if (flags.has("-q")) {
+      rows = [`--- ${target} ping statistics ---`, `${count === null ? "preview" : count} packets ${count === null ? "(continuous mode preview)" : "requested"}, ${previewCount} synthetic replies, 0% sample loss`, "rtt min/avg/max = 1.0/1.1/1.2 ms (illustrative fixture)"];
+    } else {
+      for (let i = 1; i <= previewCount; i++) {
+        const stamp = flags.has("-D") ? `[1764462600.${String(i * 120000).padStart(6, "0")}] ` : "";
+        rows.push(`${stamp}${size + 8} bytes from ${address}: icmp_seq=${i} ttl=${flags.has("-t") ? options["-t"] : 64} time=${(0.9 + i * 0.1).toFixed(1)} ms`);
+      }
+      if (flags.has("-O")) rows.push("no answer yet for icmp_seq=0 (simulated outstanding-reply indicator)");
+      if (count !== null) rows.push(`--- ${target} ping statistics ---`, `${count} packets transmitted, ${Math.min(count, previewCount)} received, ${(count > previewCount ? 100 * (count - previewCount) / count : 0).toFixed(0)}% packet loss (synthetic)`);
+      else rows.push("Continuous mode: real ping would continue until interrupted; showing only four stored preview replies here.");
+    }
+    if (options["-i"] !== undefined) rows.push(`Interval: ${options["-i"]} second(s) (display only).`);
+    if (options["-W"] !== undefined) rows.push(`Per-reply timeout: ${options["-W"]} second(s).`);
+    if (options["-w"] !== undefined) rows.push(`Overall deadline: ${options["-w"]} second(s).`);
+    if (flags.has("-n")) rows.push("Name resolution: disabled (-n); numeric fixture address shown.");
+    if (flags.has("-v")) rows.push("Verbose mode: per-reply fixture metadata shown above.");
+    if (options["-I"] !== undefined) rows.push(`Interface/source: ${options["-I"]} (synthetic; no interface binding occurred).`);
+    if (options["-p"] !== undefined) rows.push(`Padding pattern: ${options["-p"]} (hex fixture; not transmitted).`);
+    if (options["-Q"] !== undefined) rows.push(`QoS/TOS: ${options["-Q"]} (traffic-class metadata only; not transmitted).`);
+    if (options["-S"] !== undefined) rows.push(`Socket send buffer request: ${options["-S"]} bytes (not applied to a real socket).`);
+    if (flags.has("-A")) rows.push("Adaptive interval profile selected (display only)." );
+    if (flags.has("-B")) rows.push("Source address would remain bound to selected interface in a real implementation; no binding occurred.");
+    rows.push("[SIMULATION] No ICMP packets were sent.");
+    return ok(rows);
+  }
+
+  const TRACE_HOPS = [
+    { ip: "192.0.2.1", name: "gateway.training.local", time: [0.8, 0.9, 0.9] },
+    { ip: "198.51.100.1", name: "edge.training.local", time: [1.1, 1.2, 1.1] },
+    { ip: "198.51.100.10", name: "transit.training.local", time: [4.2, 4.1, 4.3] },
+    { ip: "203.0.113.5", name: "service-edge.training.local", time: [5.8, 5.9, 5.7] },
+    { ip: "192.0.2.10", name: LAB_HOST, time: [6.1, 6.0, 6.2] }
+  ];
+  function runTraceroute(rawArgs) {
+    const p = parsedCommand("traceroute", rawArgs);
+    if (p.error) return fail([...p.error, "도움말: help traceroute"]);
+    const { args, flags, options } = p;
+    if (flags.has("-4") && flags.has("-6")) return fail(["traceroute: -4와 -6은 동시에 사용할 수 없습니다."]);
+    const modes = ["-I", "-T", "-U"].filter(key => flags.has(key));
+    if (modes.length > 1) return fail(["traceroute: -I, -T, -U 중 전송 방식은 하나만 선택하세요."]);
+    const targetInfo = onlyTarget(args, "traceroute", true);
+    if (targetInfo.error) return fail([targetInfo.error]);
+    const first = Number(options["-f"] || 1);
+    const max = Number(options["-m"] || 30);
+    const probes = Number(options["-q"] || 3);
+    for (const [value, label, min, maxValue] of [[first, "-f", 1, 30], [max, "-m", 1, 30], [probes, "-q", 1, 10]]) {
+      const err = validateNumeric(value, label, min, maxValue); if (err) return fail([`traceroute: ${err}`]);
+    }
+    if (options["-w"] !== undefined) { const err = validateNumeric(options["-w"], "-w", 0.1, 60, true); if (err) return fail([`traceroute: ${err}`]); }
+    if (options["-z"] !== undefined) { const err = validateNumeric(options["-z"], "-z", 0, 60, true); if (err) return fail([`traceroute: ${err}`]); }
+    if (options["-p"] !== undefined) { const err = validateNumeric(options["-p"], "-p", 1, 65535); if (err) return fail([`traceroute: ${err}`]); }
+    if (first > max) return fail(["traceroute: -f 첫 홉은 -m 최대 홉보다 클 수 없습니다."]);
+    const mode = flags.has("-I") ? "ICMP" : flags.has("-T") ? "TCP" : flags.has("-U") ? "UDP" : "UDP (default)";
+    const available = TRACE_HOPS.slice(first - 1, max);
+    const lines = [`traceroute to ${targetInfo.target} (${flags.has("-6") ? "2001:db8::10" : LAB_IP}), ${max} hops max, ${probes} probes per hop · ${mode} · SIMULATION`];
+    for (let index = 0; index < available.length; index++) {
+      const hop = available[index];
+      const address = flags.has("-n") ? hop.ip : `${hop.name} (${hop.ip})`;
+      const times = Array.from({ length: probes }, (_, i) => `${hop.time[i % hop.time.length].toFixed(2)} ms`);
+      lines.push(`${String(first + index).padStart(2)}  ${address}  ${times.join("  ")}`);
+    }
+    if (available.length < max - first + 1) lines.push(`Only ${available.length} hop(s) exist in the fixed fixture; later hops are not invented.`);
+    if (options["-w"] !== undefined) lines.push(`Probe wait: ${options["-w"]} second(s) (display only).`);
+    if (options["-p"] !== undefined) lines.push(`Initial destination port: ${options["-p"]} (TCP/UDP mode metadata only).`);
+    if (options["-z"] !== undefined) lines.push(`Inter-probe pause: ${options["-z"]} second(s) (display only).`);
+    lines.push("[SIMULATION] No route probes or network packets were sent.");
+    return ok(lines);
+  }
+
+  const DNS_RECORDS = {
+    A: [LAB_IP], AAAA: ["2001:db8::10"], MX: ["10 mail.training-target.local."],
+    NS: ["ns1.training-target.local.", "ns2.training-target.local."],
+    TXT: ['"v=spf1 include:training-target.local ~all"'],
+    CNAME: ["app.training-target.local."]
+  };
+  function reverseIpv6(address) {
+    const input = String(address).toLowerCase();
+    if (!input.includes(":")) return null;
+    const halves = input.split("::");
+    if (halves.length > 2) return null;
+    const left = halves[0] ? halves[0].split(":") : [];
+    const right = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+    const fill = 8 - left.length - right.length;
+    if (fill < 0 || (halves.length === 1 && fill !== 0)) return null;
+    const groups = [...left, ...Array(fill).fill("0"), ...right];
+    if (groups.length !== 8 || groups.some(group => !/^[0-9a-f]{1,4}$/.test(group))) return null;
+    const full = groups.map(group => group.padStart(4, "0")).join("");
+    return `${full.split("").reverse().join(".")}.ip6.arpa`;
+  }
+  function runDig(rawArgs) {
+    const p = parsedCommand("dig", rawArgs);
+    if (p.error) return fail([...p.error, "도움말: help dig"]);
+    const { args, flags, options } = p;
+    if (flags.has("-4") && flags.has("-6")) return fail(["dig: -4와 -6은 함께 사용할 수 없습니다."]);
+    const resolverToken = args.find(item => item.startsWith("@"));
+    const resolver = resolverToken ? resolverToken.slice(1) : "192.0.2.53";
+    if (!new Set(["192.0.2.53", "dns.training-target.local", "localhost"]).has(resolver)) return fail([`dig: resolver '${resolver}'은 로컬 fixture에 없습니다.`]);
+    const positional = args.filter(item => !item.startsWith("@"));
+    let name = options["-q"] || positional.find(item => !["A", "AAAA", "MX", "NS", "TXT", "CNAME"].includes(item.toUpperCase()));
+    if (!name) return fail(["dig: 조회 이름이 필요합니다. 예: dig @192.0.2.53 training-target.local A"]);
+    let type = options["-t"] || positional.find(item => ["A", "AAAA", "MX", "NS", "TXT", "CNAME"].includes(item.toUpperCase())) || "A";
+    type = String(type).toUpperCase();
+    if (flags.has("-x")) {
+      type = "PTR";
+      if (name.includes(":")) {
+        const reversed = reverseIpv6(name);
+        if (!reversed) return fail([`dig: 올바르지 않은 IPv6 주소 '${name}'`]);
+        name = reversed;
+      } else {
+        const parts = name.split(".");
+        if (parts.length !== 4 || parts.some(part => !/^\d{1,3}$/.test(part) || Number(part) > 255)) return fail([`dig: -x에는 올바른 IPv4 또는 IPv6 주소가 필요합니다: '${name}'`]);
+        name = `${parts.reverse().join(".")}.in-addr.arpa`;
+      }
+    } else if (!VALID_HOSTS.has(name)) {
+      return fail([`dig: '${name}'은 이 로컬 DNS fixture에 등록되어 있지 않습니다.`]);
+    }
+    if (options["-p"] !== undefined) { const err = validateNumeric(options["-p"], "-p", 1, 65535); if (err) return fail([`dig: ${err}`]); }
+    if (!DNS_RECORDS[type] && type !== "PTR") return fail([`dig: 지원하지 않는 record type '${type}'. 지원: A AAAA MX NS TXT CNAME PTR`]);
+    const ptrByReverseName = {
+      "10.2.0.192.in-addr.arpa": "training-target.local.",
+      "0.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa": "training-target.local."
+    };
+    const answers = type === "PTR" ? (ptrByReverseName[name] ? [ptrByReverseName[name]] : []) : (DNS_RECORDS[type] || []);
+    if (flags.has("+short")) return ok([...answers, "[SIMULATION] Short answer from the local DNS fixture; no DNS query sent."]);
+    const lines = [];
+    if (!flags.has("+noall")) lines.push(`; <<>> DiG HACKHUB LAB <<>> ${name} ${type}`, `;; global options: ${flags.has("+tcp") ? "+tcp" : "+notcp"}`, `;; QUESTION SECTION:`, `;${name}.\tIN\t${type}`);
+    if (!flags.has("+noall") || flags.has("+answer")) {
+      lines.push(";; ANSWER SECTION:");
+      if (answers.length) answers.forEach(answer => lines.push(`${name}.\t300\tIN\t${type}\t${answer}`));
+      else lines.push("; no matching answer in fixture");
+    }
+    if (flags.has("+dnssec")) lines.push(";; DNSSEC: sample DO-bit metadata only; no validation query executed.");
+    if (flags.has("+trace")) lines.push(";; Trace mode: synthetic root → training TLD → authoritative sample. No DNS queries sent.");
+    if (!flags.has("+noall")) lines.push(`;; SERVER: ${resolver}#${options["-p"] || 53} (local fixture)`);
+    if (options["-p"] && !flags.has("+noall")) lines.push(`;; Port override: ${options["-p"]} (fixture metadata only).`);
+    if (flags.has("-4")) lines.push(";; Address family: IPv4 transport preference (fixture only).");
+    if (flags.has("-6")) lines.push(";; Address family: IPv6 transport preference (fixture only).");
+    lines.push("[SIMULATION] Local DNS fixture only; no resolver was contacted.");
+    return ok(lines);
+  }
+
+  function runHostOrNslookup(command, rawArgs) {
+    const p = parsedCommand(command, rawArgs);
+    if (p.error) return fail([...p.error, `도움말: help ${command}`]);
+    const { args, flags, options } = p;
+    if (flags.has("-4") && flags.has("-6")) return fail([`${command}: -4와 -6은 동시에 사용할 수 없습니다.`]);
+    if (command === "nslookup" && flags.has("-recurse") && flags.has("-norecurse")) return fail(["nslookup: -recurse와 -norecurse는 함께 사용할 수 없습니다."]);
+    const recordTypes = ["A", "AAAA", "MX", "NS", "TXT"];
+    const positional = args.filter(item => !recordTypes.includes(item.toUpperCase()));
+    const name = positional[0];
+    const resolver = positional[1] || "192.0.2.53";
+    if (!name) return fail([`${command}: 조회할 호스트명이 필요합니다.`]);
+    if (!VALID_HOSTS.has(name)) return fail([`${command}: 이 브라우저 fixture에서 지원하지 않는 이름 '${name}'`]);
+    if (!new Set(["192.0.2.53", "dns.training-target.local", "localhost"]).has(resolver)) return fail([`${command}: resolver '${resolver}'은 로컬 fixture에 없습니다.`]);
+    const type = String(options["-t"] || options["-type"] || args.find(item => recordTypes.includes(item.toUpperCase())) || "A").toUpperCase();
+    if (command === "host") {
+      for (const [key, min, max] of [["-W", 1, 60], ["-R", 1, 10]]) if (options[key] !== undefined) { const err = validateNumeric(options[key], key, min, max); if (err) return fail([`host: ${err}`]); }
+    }
+    if (!DNS_RECORDS[type]) return fail([`${command}: 지원하지 않는 조회 유형 '${type}'`]);
+    const value = DNS_RECORDS[type];
+    if (command === "nslookup") {
+      const port = Number(options["-port"] || 53), timeout = Number(options["-timeout"] || 2), retries = Number(options["-retry"] || 1);
+      for (const [n, label, min, max] of [[port, "-port", 1, 65535], [timeout, "-timeout", 1, 60], [retries, "-retry", 1, 10]]) { const error = validateNumeric(n, label, min, max); if (error) return fail([`nslookup: ${error}`]); }
+      const transport = flags.has("-vc") ? "TCP" : "UDP";
+      const recursion = flags.has("-norecurse") ? "disabled" : "enabled (default)";
+      const rows = [`Server: ${resolver}`, `Address: ${resolver}#${port}`, "", `Non-authoritative answer:`, `Name: ${name}`, `Type: ${type}`, ...value.map(item => `Address/Record: ${item}`), `Transport: ${transport} · DNS query family: ${flags.has("-6") ? "IPv6" : flags.has("-4") ? "IPv4" : "default"} · timeout ${timeout}s · retries ${retries} · recursion ${recursion}`];
+      if (flags.has("-debug") || flags.has("-d")) rows.push("Debug: static resolver fixture selected; no network request sent.");
+      return ok(rows.concat("[SIMULATION] No DNS server was contacted."));
+    }
+    const rows = [`${name} has ${type} record ${value.join(", ")}`, `DNS query family: ${flags.has("-6") ? "IPv6 transport" : flags.has("-4") ? "IPv4 transport" : "default transport"} (record type remains ${type})`];
+    if (flags.has("-a")) rows.push("-a: all available fixture record types", ...Object.entries(DNS_RECORDS).map(([key, recs]) => `${name} ${key}: ${recs.join(", ")}`));
+    if (flags.has("-v")) rows.push(`Verbose sample: timeout=${options["-W"] || 5}s, retries=${options["-R"] || 1}, recursion=${flags.has("-r") ? "disabled" : "default"}`);
+    rows.push("[SIMULATION] Local DNS fixture; no query was sent.");
+    return ok(rows);
+  }
+
+  function runWhois(rawArgs) {
+    const p = parsedCommand("whois", rawArgs);
+    if (p.error) return fail([...p.error, "도움말: help whois"]);
+    const { args, flags, options } = p;
+    const object = args.find(item => !item.startsWith("-"));
+    if (!object) return fail(["whois: 조회 객체가 필요합니다. 예: whois training-target.local"]);
+    if (!VALID_HOSTS.has(object) && !object.endsWith(".training-target.local")) return fail([`whois: '${object}'은 이 시뮬레이터의 WHOIS fixture에 등록되어 있지 않습니다. 외부 등록정보를 만들어내지 않습니다.`]);
+    if (options["-p"] !== undefined) { const err = validateNumeric(options["-p"], "-p", 1, 65535); if (err) return fail([`whois: ${err}`]); }
+    if (options["-h"] && !new Set(["whois.iana.org", "whois.verisign-grs.com"]).has(options["-h"])) return fail([`whois: server '${options["-h"]}'은 도움말에 등록된 fixture 서버가 아닙니다.`]);
+    const rows = [
+      `Domain Name: ${object}`,
+      "Registry Domain ID: TRAINING-0001 (sample)",
+      "Registrar: TRAINING REGISTRY (SAMPLE)",
+      "Creation Date: 2024-01-01 (sample)",
+      "Updated Date: 2026-01-01 (sample)",
+      "Status: reserved training record",
+      "Name Server: ns1.training-target.local"
+    ];
+    if (flags.has("-I")) rows.unshift("IANA referral flow: query IANA first → receive authoritative WHOIS server referral → query referred registry (synthetic; no server contacted).", "IANA response: refer=whois.training-registry.local (sample)", "Referral response: training registry record loaded from local fixture.");
+    if (options["-h"]) rows.push(`Server override: ${options["-h"]} (not contacted)`);
+    if (options["-p"]) rows.push(`Port override: ${options["-p"]} (not contacted)`);
+    if (flags.has("-H")) rows.push("Registry legal disclaimer: omitted by -H (no registry response is available in this fixture).");
+    else rows.push("Registry legal disclaimer: placeholder notice would be displayed in an actual registry response.");
+    if (flags.has("--verbose") || flags.has("-v")) rows.push("Verbose: parser recognized the selected flags and synthetic referral path.");
+    if (flags.has("--no-recursion")) rows.push("Referral recursion: disabled (display metadata only).");
+    return ok(rows.concat("[SIMULATION] No WHOIS request was sent.") );
+  }
+
+  const CURL_HEADERS = [
+    "HTTP/1.1 200 OK", "Date: Mon, 30 Nov 2026 00:30:00 GMT", "Server: nginx (sample)",
+    "Content-Type: text/html; charset=utf-8", "X-Content-Type-Options: nosniff", "Cache-Control: no-store"
+  ];
+  function runCurl(rawArgs) {
+    const p = parsedCommand("curl", rawArgs);
+    if (p.error) return fail([...p.error, "사용법: curl [OPTIONS] URL"]);
+    const { args, flags, options } = p;
+    const url = args.find(item => /^https?:\/\//.test(item));
+    if (!url) return fail(["curl: URL이 필요합니다. 예: curl -I https://training-target.local"]);
+    let parsedUrl;
+    try { parsedUrl = new URL(url); } catch { return fail([`curl: 잘못된 URL '${url}'`]); }
+    if (!VALID_HOSTS.has(parsedUrl.hostname)) return fail([`curl: 허용되지 않은 호스트 '${parsedUrl.hostname}'. training-target.local fixture만 지원합니다.`]);
+    const customMethod = options["-X"] === undefined ? null : String(options["-X"]).toUpperCase();
+    if (customMethod && !["GET", "HEAD"].includes(customMethod)) return fail([`curl: 이 시뮬레이터는 -X ${customMethod} 메서드 fixture를 지원하지 않습니다. 지원: GET, HEAD`]);
+    if (flags.has("-I") && customMethod && customMethod !== "HEAD") return fail(["curl: -I/--head와 -X GET은 이 호환 프로필에서 함께 사용할 수 없습니다."]);
+    const dataValues = options["-d"] === undefined ? [] : (Array.isArray(options["-d"]) ? options["-d"] : [options["-d"]]);
+    const headerValues = options["-H"] === undefined ? [] : (Array.isArray(options["-H"]) ? options["-H"] : [options["-H"]]);
+    const data = dataValues.join("&");
+    const method = customMethod || (flags.has("-I") ? "HEAD" : (dataValues.length && !flags.has("-G") ? "POST" : "GET"));
+    const headTransfer = flags.has("-I");
+    const statusUnavailable = parsedUrl.pathname === "/unavailable";
+    const redirect = parsedUrl.pathname === "/redirect";
+    const maxTime = Number(options["--max-time"] || 0), connectTime = Number(options["--connect-timeout"] || 0), maxRedirs = Number(options["--max-redirs"] || 50);
+    if (options["--max-time"] && (!Number.isFinite(maxTime) || maxTime <= 0)) return fail(["curl: --max-time은 양수여야 합니다."]);
+    if (options["--connect-timeout"] && (!Number.isFinite(connectTime) || connectTime <= 0)) return fail(["curl: --connect-timeout은 양수여야 합니다."]);
+    if (options["--max-redirs"] && (!Number.isInteger(maxRedirs) || maxRedirs < 0)) return fail(["curl: --max-redirs는 0 이상의 정수여야 합니다."]);
+    if (flags.has("-s") && !flags.has("-S") && statusUnavailable) return ok([]);
+    if (statusUnavailable) return fail([...(flags.has("-v") ? ["* SIMULATION: synthetic transfer failure for /unavailable"] : []), "curl: (7) Failed to connect to training-target.local (synthetic fixture error)", "[SIMULATION] No connection was opened."]);
+    const responseHeaders = [...CURL_HEADERS];
+    const requestMetadata = [];
+    headerValues.forEach(header => requestMetadata.push(`Request header configured: ${header} (outgoing request metadata; not a response header)`));
+    if (options["-A"]) requestMetadata.push(`User-Agent configured: ${options["-A"]} (outgoing request metadata; not a response header)`);
+    let status = redirect ? "HTTP/1.1 302 Found" : "HTTP/1.1 200 OK";
+    let finalStatus = status;
+    const rows = [];
+    if (flags.has("-v")) rows.push(`* SIMULATION: ${method} ${parsedUrl.pathname}`, `> ${method} ${parsedUrl.pathname} HTTP/1.1`, `> Host: ${parsedUrl.hostname}`, `> User-Agent: ${options["-A"] || "curl/HACKHUB-v11"}`, ...headerValues.map(header => `> ${header}`));
+    if (redirect) {
+      rows.push(status, "Location: / (synthetic redirect fixture)");
+      if (flags.has("-L") && maxRedirs < 1) return fail(["curl: maximum redirects followed (0); use --max-redirs 1 or greater.", "[SIMULATION] No request or redirect was sent."]);
+      if (flags.has("-L")) { finalStatus = "HTTP/1.1 200 OK"; rows.push("* Following one synthetic redirect (no request sent).", finalStatus); }
+    } else if (flags.has("-L")) rows.push("Redirect handling: no redirect present in this fixture.");
+    if (!redirect || flags.has("-L")) {
+      const statusLine = finalStatus;
+      const shownResponseHeaders = [...responseHeaders]; shownResponseHeaders[0] = statusLine;
+      if (headTransfer || flags.has("-i") || flags.has("-v")) rows.push(...shownResponseHeaders.map(header => flags.has("-v") ? `< ${header}` : header));
+      if (!headTransfer) {
+        rows.push("", "<html><body>HACKHUB training fixture</body></html>");
+      }
+    }
+    if (method === "HEAD" && !headTransfer) rows.push("Note: -X HEAD changes the method token only. curl transfer behavior is unchanged; use -I/--head for a proper HEAD transfer.");
+    if (requestMetadata.length && !flags.has("-v")) rows.push(...requestMetadata);
+    if (dataValues.length && flags.has("-G")) rows.push(`GET query mode: data would be appended to the query string (${data}); no request sent.`);
+    else if (dataValues.length) rows.push(`POST data configured: ${data} (not transmitted in this simulator).`);
+    else if (flags.has("-G")) rows.push("-G selected but no -d data was provided; query string is unchanged.");
+    if (options["--connect-timeout"] || options["--max-time"] || options["--max-redirs"]) rows.push(`Limits: connect=${options["--connect-timeout"] || "default"}s · total=${options["--max-time"] || "default"}s · max redirects=${maxRedirs}`);
+    if (!flags.has("-s")) rows.push(`Transfer summary: method=${method} · response=${redirect && !flags.has("-L") ? 302 : 200} · body=${headTransfer ? "not requested" : "fixture body shown"}`);
+    rows.push("[SIMULATION] This output is static. No HTTP request was sent; no header is auto-labelled MISSING by curl.");
+    return ok(rows);
+  }
+
+  const JOURNAL_ROWS = [
+    { time: "Nov 30 09:12:10", text: "sshd[412]: authentication failure", priority: 4, unit: "sshd.service", kernel: false, boot: 0 },
+    { time: "Nov 30 09:12:14", text: "nginx[522]: upstream timeout", priority: 3, unit: "nginx.service", kernel: false, boot: 0 },
+    { time: "Nov 30 09:13:02", text: "kernel: service warning", priority: 4, unit: "kernel", kernel: true, boot: 0 },
+    { time: "Nov 30 09:15:21", text: "systemd[1]: legacy-sync.service state changed", priority: 5, unit: "systemd.service", kernel: false, boot: 0 },
+    { time: "Nov 30 09:18:10", text: "sshd[412]: Accepted publickey for analyst", priority: 6, unit: "sshd.service", kernel: false, boot: 0 },
+    { time: "Nov 30 09:19:01", text: "network-monitor: periodic outbound indicator recorded", priority: 5, unit: "network-monitor.service", kernel: false, boot: 0 }
+  ];
+  function priorityNum(value) {
+    const map = { emerg: 0, alert: 1, crit: 2, err: 3, error: 3, warning: 4, warn: 4, notice: 5, info: 6, debug: 7 };
+    return /^\d$/.test(String(value)) ? Number(value) : map[String(value).toLowerCase()];
+  }
+  function parseFixtureTime(value) {
+    const text = String(value).toLowerCase();
+    if (text.includes("yesterday")) return "yesterday";
+    if (text.includes("today")) return "today";
+    if (text === "now") return "now";
+    if (text.includes("1 hour") || text === "1h") return "1h";
+    if (text.includes("24 hour") || text === "24h") return "24h";
+    if (text.includes("7 day") || text === "7d") return "7d";
+    const hm = /(\d{2}:\d{2})/.exec(text); return hm ? hm[1] : null;
+  }
+  function runJournalctl(rawArgs) {
+    const p = parsedCommand("journalctl", rawArgs);
+    if (p.error) return fail([...p.error, "도움말: help journalctl"]);
+    const { flags, options } = p;
+    if (flags.has("--list-boots")) return ok(["IDX BOOT ID                          FIRST ENTRY                  LAST ENTRY", " 0  TRAINING-BOOT-001                Nov 30 08:00                  Nov 30 09:30", "[SIMULATION] One synthetic boot record."]);
+    let rows = [...JOURNAL_ROWS];
+    if (options["-u"]) rows = rows.filter(row => row.unit === options["-u"] || row.unit.replace(/\.service$/, "") === options["-u"].replace(/\.service$/, ""));
+    if (flags.has("-k")) rows = rows.filter(row => row.kernel);
+    else if (flags.has("-b")) rows = rows.filter(row => row.boot === 0);
+    if (options["-p"]) {
+      const range = String(options["-p"]).split("..");
+      const low = priorityNum(range[0]), high = range.length > 1 ? priorityNum(range[1]) : low;
+      if (low === undefined || high === undefined || low < 0 || high > 7 || low > high) return fail([`journalctl: 잘못된 priority '${options["-p"]}'. 예: warning 또는 err..notice`]);
+      rows = range.length === 1
+        ? rows.filter(row => row.priority <= low) // one priority includes that level and all more-important levels
+        : rows.filter(row => row.priority >= Math.min(low, high) && row.priority <= Math.max(low, high));
+    }
+    if (options["--since"]) {
+      const since = parseFixtureTime(options["--since"]);
+      if (since === "yesterday") rows = [...rows];
+      else if (since === "today") rows = [...rows];
+      else if (since === "now") rows = rows.filter(row => row.time >= "Nov 30 09:30");
+      else if (since === "1h") rows = rows.filter(row => row.time >= "Nov 30 08:30");
+      else if (since === "24h" || since === "7d") rows = [...rows];
+      else if (since && /^\d\d:\d\d$/.test(since)) rows = rows.filter(row => row.time.slice(-5) >= since);
+      else return fail([`journalctl: 이 가상 시간 형식은 지원하지 않습니다: ${options["--since"]}`]);
+    }
+    if (options["--until"]) {
+      const until = parseFixtureTime(options["--until"]);
+      if (until === "yesterday") rows = [];
+      else if (until === "today" || until === "now") rows = [...rows];
+      else if (until && /^\d\d:\d\d$/.test(until)) rows = rows.filter(row => row.time.slice(-5) <= until);
+      else if (!until || until === "1h" || until === "24h" || until === "7d") return fail([`journalctl: 지원하지 않는 --until 값: ${options["--until"]}`]);
+    }
+    if (flags.has("-r")) rows.reverse();
+    const limit = Number(options["-n"] === undefined ? 10 : options["-n"]);
+    if (!Number.isInteger(limit) || limit < 0 || limit > 100) return fail(["journalctl: -n/--lines는 0~100 정수여야 합니다."]);
+    rows = rows.slice(0, limit);
+    const format = String(options["-o"] || "short");
+    if (!["short", "json", "cat", "verbose"].includes(format)) return fail([`journalctl: 지원하지 않는 출력 형식 '${format}'`]);
+    if (format === "json") return ok(rows.map(row => JSON.stringify({ MESSAGE: row.text, PRIORITY: row.priority, UNIT: row.unit, _BOOT_ID: "TRAINING-BOOT-001" })).concat("[SIMULATION] No system journal was queried."));
+    if (format === "cat") return ok(rows.map(row => row.text).concat("[SIMULATION] MESSAGE-only view; no system journal was queried."));
+    const header = `-- Logs: unit=${options["-u"] || "all"} · priority=${options["-p"] || "all"} · since=${options["--since"] || "all"} · until=${options["--until"] || "now"} --`;
+    const formatted = rows.map(row => format === "verbose" ? `${row.time} training ${row.text}\n    PRIORITY=${row.priority} UNIT=${row.unit}` : `${row.time} training ${row.text}`);
+    return ok([header, ...formatted, ...(flags.has("--no-pager") ? ["Pager: disabled (--no-pager)."] : ["Pager: terminal pager would be used in a real interactive terminal."]), "[SIMULATION] Static journal fixture; no system journal was queried."]);
+  }
+
+  function breToJs(pattern) {
+    // A small, documented BRE compatibility layer for the patterns used in this lab.
+    return String(pattern)
+      .replace(/\\([+?{}|()])/g, "$1")
+      .replace(/(^|[^\\])[+?{}|()]/g, match => match.replace(/[+?{}|()]/g, "\\$&"));
+  }
+  function runGrep(rawArgs) {
+    const p = parsedCommand("grep", rawArgs);
+    if (p.error) return fail([...p.error, "사용법: grep [OPTIONS] PATTERN FILE"]);
+    const { args, flags, options } = p;
+    const patterns = [];
+    const expressionOptions = options["-e"] === undefined ? [] : (Array.isArray(options["-e"]) ? options["-e"] : [options["-e"]]);
+    expressionOptions.forEach(value => patterns.push(String(value)));
+    const positionalPattern = args.find(item => !item.startsWith("/"));
+    if (positionalPattern !== undefined) patterns.push(String(positionalPattern));
+    const patternFiles = options["-f"] === undefined ? [] : (Array.isArray(options["-f"]) ? options["-f"] : [options["-f"]]);
+    for (const rawPatternFile of patternFiles) {
+      const patternFile = normalizeVirtualPath(rawPatternFile);
+      const fileContents = virtualFileContents(patternFile);
+      if (fileContents === null) return flags.has("-s") ? ok([]) : fail([`grep: ${rawPatternFile}: 패턴 파일이 없습니다.`]);
+      patterns.push(...fileContents.replace(/\r?\n$/, "").split(/\r?\n/).filter(line => line.length > 0));
+    }
+    if (flags.has("-E") && flags.has("-F")) return fail(["grep: -E(확장 정규식)와 -F(고정 문자열)는 함께 사용할 수 없습니다."]);
+    const paths = args.filter(item => item.startsWith("/"));
+    if (!patterns.length) return fail(["grep: 검색 패턴이 필요합니다. -e PATTERN, -f FILE 또는 PATTERN 형식을 사용하세요."]);
+    if (!paths.length) return fail(["grep: 검색할 파일 또는 디렉터리 경로가 필요합니다.", "예: grep -n 'Failed password' /var/log/auth.log"]);
+    const maxMatches = options["-m"] === undefined ? Infinity : Number(options["-m"]);
+    if (options["-m"] !== undefined && (!Number.isInteger(maxMatches) || maxMatches < 0 || maxMatches > 10000)) return fail(["grep: -m은 0~10000 정수여야 합니다."]);
+    const before = Number(options["-B"] !== undefined ? options["-B"] : (options["-C"] !== undefined ? options["-C"] : 0));
+    const after = Number(options["-A"] !== undefined ? options["-A"] : (options["-C"] !== undefined ? options["-C"] : 0));
+    if (![before, after].every(n => Number.isInteger(n) && n >= 0 && n <= 20)) return fail(["grep: -A/-B/-C 값은 0~20 정수여야 합니다."]);
+
+    const files = [];
+    for (const rawPath of paths) {
+      const normalized = normalizeVirtualPath(rawPath);
+      const content = virtualFileContents(normalized);
+      if (content !== null) { files.push({ path: normalized, content }); continue; }
+      if (VIRTUAL_DIRS[normalized]) {
+        if (!flags.has("-r") && !flags.has("-R")) return fail([`grep: ${rawPath}: Is a directory`, "디렉터리를 검색하려면 -r을 사용하세요."]);
+        const childFiles = Object.keys(VIRTUAL_FILES).filter(file => file.startsWith(normalized.replace(/\/$/, "") + "/"));
+        childFiles.forEach(path => files.push({ path, content: virtualFileContents(path) }));
+        continue;
+      }
+      if (!flags.has("-s")) return fail([`grep: ${rawPath}: 가상 파일 또는 디렉터리를 찾을 수 없습니다.`]);
+    }
