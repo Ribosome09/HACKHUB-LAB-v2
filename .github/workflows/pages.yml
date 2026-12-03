@@ -1,4 +1,5 @@
 name: Validate and deploy HACKHUB LAB v11
+# Validate both main and compatibility fix branches.
 
 on:
   push:
