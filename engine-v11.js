@@ -409,7 +409,7 @@
     if (flags.has("-4") && flags.has("-6")) return fail(["ip: -4와 -6은 함께 지정할 수 없습니다."]);
     if (flags.has("-c") && !["always", "auto", "never"].includes(String(options["-c"] || "always"))) return fail(["ip: --color 값은 always, auto, never 중 하나여야 합니다."]);
     // iproute2 ignores --color when JSON output is requested; --pretty only affects JSON.
-    if (flags.has("-j") && flags.has("-c")) return runIp(rawArgs.filter(x => x !== "-c"), white);
+    // JSON mode suppresses color; pretty-print is a modifier, not a recursive re-parse.
     if (flags.has("-p") && !flags.has("-j")) return runIp(rawArgs.filter(x => x !== "-p"), white);
     const objectAliases = { a: "address", addr: "address", address: "address", l: "link", link: "link", r: "route", route: "route", n: "neigh", neigh: "neigh", neighbor: "neigh", monitor: "monitor" };
     const objectIndex = args.findIndex(token => Object.prototype.hasOwnProperty.call(objectAliases, token.toLowerCase()));
@@ -443,7 +443,7 @@
       const paint = (value, code) => colorEnabled ? `\u001b[${code}m${value}\u001b[0m` : value;
       const stateLabel = value => value === "UP" ? paint(value, "01;32") : value === "DOWN" ? paint(value, "01;31") : paint(value, "33");
       const data = filteredInterfaces.map(item => ({ ifindex: item.ifindex, ifname: item.ifname, flags: item.flags, mtu: item.mtu, qdisc: item.qdisc, operstate: item.state, addr_info: item.addr.map(addr => ({ family: addr.family, local: displayIp(addr.local), prefixlen: addr.prefixlen, scope: addr.scope })) }));
-      if (flags.has("-j")) return ok([JSON.stringify(data, null, flags.has("-p") ? 2 : 0), `[SIMULATION] ip address ${action} · ${prefix || "default namespace"}`]);
+      if (flags.has("-j")) return ok([JSON.stringify(data, null, flags.has("-p") ? 2 : 0)]);
       if (flags.has("-br")) {
         const rows = ["IFACE  STATE    ADDRESS"];
         filteredInterfaces.forEach(item => rows.push(`${item.ifname.padEnd(6)} ${stateLabel(item.state).padEnd(8)} ${item.addr.map(a => `${displayIp(a.local)}/${a.prefixlen}`).join(" ") || "-"}`));
@@ -476,7 +476,7 @@
     if (object === "link") {
       if (args.length > objectIndex + 2) return fail([`ip link ${action}: 이 학습 프로필은 추가 객체 선택자를 지원하지 않습니다: ${args.slice(objectIndex + 2).join(" ")}`]);
       const data = interfaces.map(item => ({ ifindex: item.ifindex, ifname: item.ifname, flags: item.flags, mtu: item.mtu, operstate: item.state, address: item.ifname === "lo" ? "00:00:00:00:00:00" : "02:00:00:00:00:10" }));
-      if (flags.has("-j")) return ok([JSON.stringify(data, null, flags.has("-p") ? 2 : 0), "[SIMULATION] Synthetic link inventory."]);
+      if (flags.has("-j")) return ok([JSON.stringify(data, null, flags.has("-p") ? 2 : 0)]);
       const colorMode = options["-c"] || "always";
       const colorEnabled = flags.has("-c") && colorMode !== "never";
       const paintState = value => !colorEnabled ? value : value === "UP" ? `\u001b[01;32m${value}\u001b[0m` : value === "DOWN" ? `\u001b[01;31m${value}\u001b[0m` : `\u001b[33m${value}\u001b[0m`;
@@ -506,7 +506,7 @@
       const rows = family === "inet6" ? ["default via 2001:db8::1 dev eth0 metric 100", "2001:db8::/64 dev eth0 proto kernel metric 256"] : ["default via 192.0.2.1 dev eth0 proto static metric 100", "192.0.2.0/24 dev eth0 proto kernel scope link src 192.0.2.25"];
       if (flags.has("-r")) {
         const resolvedRows = rows.map(line => line.replace("192.0.2.1", "gateway.training.local").replace("2001:db8::1", "gateway-v6.training.local").replace("192.0.2.25", "analyst-host.training.local"));
-        if (flags.has("-j")) return ok([JSON.stringify(resolvedRows.map(dst => ({ route: dst, resolved: true })), null, flags.has("-p") ? 2 : 0), "[SIMULATION] Names are fixture labels; no DNS lookup occurred."]);
+        if (flags.has("-j")) return ok([JSON.stringify(resolvedRows.map(dst => ({ route: dst, resolved: true })), null, flags.has("-p") ? 2 : 0)]);
         return ok((flags.has("-o") ? [prefix + resolvedRows.join(" ")] : resolvedRows.map(line => prefix + line)).concat("[SIMULATION] Name resolution uses fixture labels only; no DNS lookup occurred."));
       }
       if (flags.has("-j")) return ok([JSON.stringify(rows.map(dst => ({ dst: dst.split(" ")[0], dev: "eth0", protocol: "static" })), null, flags.has("-p") ? 2 : 0)]);
@@ -838,7 +838,7 @@
     if (!VALID_HOSTS.has(parsedUrl.hostname)) return fail([`curl: 허용되지 않은 호스트 '${parsedUrl.hostname}'. training-target.local fixture만 지원합니다.`]);
     const customMethod = options["-X"] === undefined ? null : String(options["-X"]).toUpperCase();
     if (customMethod && !["GET", "HEAD"].includes(customMethod)) return fail([`curl: 이 시뮬레이터는 -X ${customMethod} 메서드 fixture를 지원하지 않습니다. 지원: GET, HEAD`]);
-    if (flags.has("-I") && customMethod && customMethod !== "HEAD") return fail(["curl: -I/--head와 -X GET은 이 호환 프로필에서 함께 사용할 수 없습니다."]);
+    // -X changes the method token; -I independently selects header-only transfer output.
     const dataValues = options["-d"] === undefined ? [] : (Array.isArray(options["-d"]) ? options["-d"] : [options["-d"]]);
     const headerValues = options["-H"] === undefined ? [] : (Array.isArray(options["-H"]) ? options["-H"] : [options["-H"]]);
     const data = dataValues.join("&");
@@ -850,7 +850,7 @@
     if (options["--max-time"] && (!Number.isFinite(maxTime) || maxTime <= 0)) return fail(["curl: --max-time은 양수여야 합니다."]);
     if (options["--connect-timeout"] && (!Number.isFinite(connectTime) || connectTime <= 0)) return fail(["curl: --connect-timeout은 양수여야 합니다."]);
     if (options["--max-redirs"] && (!Number.isInteger(maxRedirs) || maxRedirs < 0)) return fail(["curl: --max-redirs는 0 이상의 정수여야 합니다."]);
-    if (flags.has("-s") && !flags.has("-S") && statusUnavailable) return ok([]);
+    if (flags.has("-s") && !flags.has("-S") && statusUnavailable) return fail([]);
     if (statusUnavailable) return fail([...(flags.has("-v") ? ["* SIMULATION: synthetic transfer failure for /unavailable"] : []), "curl: (7) Failed to connect to training-target.local (synthetic fixture error)", "[SIMULATION] No connection was opened."]);
     const responseHeaders = [...CURL_HEADERS];
     const requestMetadata = [];
@@ -876,7 +876,7 @@
     if (method === "HEAD" && !headTransfer) rows.push("Note: -X HEAD changes the method token only. curl transfer behavior is unchanged; use -I/--head for a proper HEAD transfer.");
     if (requestMetadata.length && !flags.has("-v")) rows.push(...requestMetadata);
     if (dataValues.length && flags.has("-G")) rows.push(`GET query mode: data would be appended to the query string (${data}); no request sent.`);
-    else if (dataValues.length) rows.push(`POST data configured: ${data} (not transmitted in this simulator).`);
+    else if (dataValues.length) rows.push(`Request body configured for ${method}: ${data} (not transmitted in this simulator).`);
     else if (flags.has("-G")) rows.push("-G selected but no -d data was provided; query string is unchanged.");
     if (options["--connect-timeout"] || options["--max-time"] || options["--max-redirs"]) rows.push(`Limits: connect=${options["--connect-timeout"] || "default"}s · total=${options["--max-time"] || "default"}s · max redirects=${maxRedirs}`);
     if (!flags.has("-s")) rows.push(`Transfer summary: method=${method} · response=${redirect && !flags.has("-L") ? 302 : 200} · body=${headTransfer ? "not requested" : "fixture body shown"}`);
