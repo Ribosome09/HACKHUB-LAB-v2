@@ -65,6 +65,13 @@ const nmapDefault = output(lab.run("nmap -sV training-target.local", true));
 const nmapOnly80 = output(lab.run("nmap -sV -p 80 training-target.local", true));
 const nmapPorts = output(lab.run("nmap -sV -p 22,80,443 training-target.local", true));
 const nmap80WithoutVersion = output(lab.run("nmap -p 80 training-target.local", true));
+const nmapFast = output(lab.run("nmap -F training-target.local", true));
+const nmapHelp = lab.run("nmap", false);
+const nmapLight = output(lab.run("nmap -sV --version-light training-target.local", true));
+const nmapAll = output(lab.run("nmap -sV --version-all training-target.local", true));
+const nmapSequential = output(lab.run("nmap -sV -r training-target.local", true));
+assert.equal(nmapHelp.error, false, "nmap without arguments must show usage help instead of requiring a target");
+assert.ok(nmapHelp.lines.some(line => String(line).includes("Usage: nmap")), "nmap without arguments must show the usage synopsis");
 assert.ok(nmapDefault.includes("22/tcp") && nmapDefault.includes("443/tcp"), "Nmap -sV without -p must use the default TCP fixture selection");
 assert.ok(nmapDefault.includes("OpenSSH 9.2") && nmapDefault.includes("nginx 1.24"), "Nmap -sV must show versions for open fixture services");
 assert.ok(nmapOnly80.includes("80/tcp") && !nmapOnly80.includes("22/tcp") && !nmapOnly80.includes("443/tcp"), "Nmap -sV -p 80 must show only the explicitly selected port");
@@ -72,7 +79,12 @@ assert.ok(nmapOnly80.includes("nginx 1.24"), "Nmap -sV -p 80 must retain version
 assert.ok(nmapPorts.includes("22/tcp") && nmapPorts.includes("80/tcp") && nmapPorts.includes("443/tcp"), "Nmap -p 22,80,443 must select each requested port");
 assert.ok(!nmapPorts.includes("3306/tcp") && !nmapPorts.includes("8080/tcp"), "Nmap explicit -p must exclude unrequested fixture ports");
 assert.ok(!nmap80WithoutVersion.includes("VERSION") && !nmap80WithoutVersion.includes("nginx 1.24"), "Nmap -p 80 without -sV must not display a service version");
-console.log("Nmap option-dependent results: PASS (-sV, -sV -p 80, -sV -p 22,80,443, -p 80)");
+assert.ok(nmapFast.includes("25/tcp") && nmapFast.includes("8080/tcp"), "Nmap -F must use the fast top-100 profile, not only the first three fixture rows");
+assert.ok(nmapLight.includes("Version probe intensity: 2/9"), "--version-light must select intensity 2");
+assert.ok(nmapAll.includes("Version probe intensity: 9/9"), "--version-all must select intensity 9");
+assert.ok(nmapSequential.includes("Port probe order: sequential (-r)"), "-r must describe sequential probe order without changing sorted result rows");
+assert.ok(nmapDefault.indexOf("25/tcp") < nmapDefault.indexOf("3306/tcp"), "Nmap output rows must remain numerically ordered by port");
+console.log("Nmap option-dependent results: PASS (-sV, -p filtering, -F, -r, version profiles, no-argument help)");
 
 // Execute every option definition independently using a valid positional example for its command.
 // This catches declared options that are not wired to an executable command path or crash the engine.
