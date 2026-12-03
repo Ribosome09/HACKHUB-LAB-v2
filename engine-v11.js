@@ -519,6 +519,7 @@
         if ((ipv6 && family === "inet") || (!ipv6 && family === "inet6")) return fail(["ip route get: 목적지 주소 계열과 -4/-6/-f 선택이 일치하지 않습니다."]);
         const route = ipv6 ? `2001:db8::1 dev eth0 src 2001:db8::25` : `192.0.2.1 dev eth0 src 192.0.2.25`;
         const namedRoute = flags.has("-r") ? route.replace("192.0.2.1", "gateway.training.local").replace("2001:db8::1", "gateway-v6.training.local") : route;
+        if (flags.has("-j")) return ok([JSON.stringify({ dst: destination, route: namedRoute, cache: true })]);
         return ok([`${destination} via ${namedRoute} cache`, "[SIMULATION] Route lookup is resolved from the fixed local table; no kernel route lookup occurred."]);
       }
       if (args.length > objectIndex + 2) return fail([`ip route ${action}: 지원하지 않는 추가 인수 '${args.slice(objectIndex + 2).join(" ")}'`]);
@@ -1000,7 +1001,7 @@
     const format = String(options["-o"] || "short");
     if (!["short", "json", "cat", "verbose"].includes(format)) return fail([`journalctl: 지원하지 않는 출력 형식 '${format}'`]);
     if (format === "json") return ok(rows.map(row => JSON.stringify({ MESSAGE: row.text, PRIORITY: row.priority, UNIT: row.unit, _BOOT_ID: "TRAINING-BOOT-001" })));
-    if (format === "cat") return ok(rows.map(row => row.text).concat("[SIMULATION] MESSAGE-only view; no system journal was queried."));
+    if (format === "cat") return ok(rows.map(row => row.text));
     const header = `-- Logs: unit=${options["-u"] || "all"} · priority=${options["-p"] || "all"} · since=${options["--since"] || "all"} · until=${options["--until"] || "now"} --`;
     const formatted = rows.map(row => format === "verbose" ? `${row.time} training ${row.text}\n    PRIORITY=${row.priority} UNIT=${row.unit}` : `${row.time} training ${row.text}`);
     return ok([header, ...formatted, ...(flags.has("--no-pager") ? ["Pager: disabled (--no-pager)."] : ["Pager: terminal pager would be used in a real interactive terminal."]), "[SIMULATION] Static journal fixture; no system journal was queried."]);
@@ -1040,6 +1041,7 @@
     if (![before, after].every(n => Number.isInteger(n) && n >= 0 && n <= 20)) return fail(["grep: -A/-B/-C 값은 0~20 정수여야 합니다."]);
 
     const files = [];
+    let fileErrors = false;
     for (const rawPath of paths) {
       const normalized = normalizeVirtualPath(rawPath, state.cwd);
       const content = virtualFileContents(normalized);
@@ -1051,6 +1053,7 @@
         continue;
       }
       if (!flags.has("-s")) return fail([`grep: ${rawPath}: 가상 파일 또는 디렉터리를 찾을 수 없습니다.`]);
+      fileErrors = true;
     }
     if (!files.length) return flags.has("-s") ? fail([]) : ok([]);
 
@@ -1092,7 +1095,10 @@
         for (let j = Math.max(0, index - before); j <= Math.min(sourceRows.length - 1, index + after); j++) included.add(j);
       });
       const fileRows = [];
+      let previousIncluded = -2;
       [...included].sort((a,b) => a-b).forEach(index => {
+        if (before + after > 0 && index > previousIncluded + 1) fileRows.push("--");
+        previousIncluded = index;
         const isMatch = matchedIndexes.includes(index);
         const prefix = `${filePrefix}${flags.has("-n") ? `${index + 1}${isMatch ? ":" : "-"}` : ""}`;
         const colorMode = options["--color"] || (flags.has("--color") ? "auto" : "never");
@@ -1116,14 +1122,14 @@
       });
       rendered.push(...fileRows);
     }
-    if (flags.has("-q")) return totalMatches ? ok([]) : fail([]);
+    if (flags.has("-q")) return totalMatches && !fileErrors ? ok([]) : fail([]);
     if (!rendered.length) rendered.push("(no matching lines)");
     if (flags.has("--color")) {
       const when = options["--color"] || "auto";
       if (!["always", "never", "auto"].includes(when)) return fail([`grep: --color=${when} 값은 always, never, auto 중 하나여야 합니다.`]);
     }
     rendered.push(`# grep: ${totalMatches} matching line(s) across ${files.length} file(s); patterns=${patterns.length}; -m=${options["-m"] === undefined ? "unlimited" : maxMatches}; flags=${getOptionSummary(p.parsed)}`);
-    return ok(rendered);
+    return fileErrors ? fail(rendered) : ok(rendered);
   }
 
   function runUfw(rawArgs) {
