@@ -194,7 +194,8 @@
     if (flags.has("-n") && flags.has("-R")) return fail(["nmap: -n(이름 해석 비활성화)과 -R(이름 해석 강제)은 함께 사용할 수 없습니다."]);
     if (flags.has("-4") && flags.has("-6")) return fail(["nmap: -4와 -6은 동시에 선택할 수 없습니다."]);
     const scanModes = ["-sS", "-sT", "-sU", "-sA", "-sW", "-sM", "-sN", "-sF", "-sX", "-sO"].filter(flag => flags.has(flag));
-    if (scanModes.length > 1) return fail([`nmap: 스캔 유형을 하나만 선택하세요: ${scanModes.join(", ")}`]);
+    const tcpModes = scanModes.filter(flag => flag !== "-sU");
+    if (tcpModes.length > 1 || (scanModes.includes("-sO") && scanModes.length > 1)) return fail([`nmap: incompatible scan combination: ${scanModes.join(", ")}`]);
     if (flags.has("-sL") && flags.has("-sn")) return fail(["nmap: -sL과 -sn은 서로 다른 호스트 검색 모드이므로 동시에 지정하지 마세요."]);
     if (flags.has("-sn") && flags.has("-Pn")) return fail(["nmap: -sn(호스트 검색만)과 -Pn(호스트 검색 생략)은 함께 사용하지 마세요."]);
     if (flags.has("-p") && flags.has("-p-")) return fail(["nmap: -p PORTS와 -p-는 동시에 사용할 수 없습니다."]);
@@ -254,6 +255,8 @@
     }
 
     const udpMode = selectedScan === "-sU";
+    const mixedTcpUdp = scanModes.includes("-sU") && scanModes.some(mode => mode !== "-sU");
+    const selectedProtocols = mixedTcpUdp ? new Set(["tcp", "udp"]) : new Set([udpMode ? "udp" : "tcp"]);
     const portSpec = flags.has("-p-") ? "1-65535" : options["-p"] || null;
     let chosen;
     if (portSpec) {
@@ -274,12 +277,12 @@
       }
       chosen = NMAP_FIXTURE.filter(row => wanted.has(`${row.proto}:${row.port}`));
     } else if (flags.has("-F")) {
-      chosen = NMAP_FIXTURE.filter(row => row.rank <= 3 && row.proto === (udpMode ? "udp" : "tcp"));
+      chosen = NMAP_FIXTURE.filter(row => row.rank <= 3 && selectedProtocols.has(row.proto));
     } else if (flags.has("--top-ports")) {
       const count = Number(options["--top-ports"]);
-      chosen = NMAP_FIXTURE.filter(row => row.proto === (udpMode ? "udp" : "tcp") && row.rank <= count);
+      chosen = NMAP_FIXTURE.filter(row => selectedProtocols.has(row.proto) && row.rank <= count);
     } else {
-      chosen = NMAP_FIXTURE.filter(row => row.proto === (udpMode ? "udp" : "tcp"));
+      chosen = NMAP_FIXTURE.filter(row => selectedProtocols.has(row.proto));
     }
 
     if (options["--exclude-ports"]) {
@@ -334,7 +337,7 @@
       if (explicitHasThree) state.assessment.nmapReviewed = true;
     }
     const ip = flags.has("-6") ? "2001:db8::10" : LAB_IP;
-    const scanLabel = ({ "-sS": "TCP SYN scan", "-sT": "TCP connect scan", "-sU": "UDP scan", "-sA": "TCP ACK scan", "-sW": "TCP Window scan", "-sM": "TCP Maimon scan", "-sN": "TCP Null scan", "-sF": "TCP FIN scan", "-sX": "TCP Xmas scan" })[selectedScan] || "default TCP scan";
+    const scanLabel = mixedTcpUdp ? "TCP + UDP combined scan (synthetic fixture)" : ({ "-sS": "TCP SYN scan", "-sT": "TCP connect scan", "-sU": "UDP scan", "-sA": "TCP ACK scan", "-sW": "TCP Window scan", "-sM": "TCP Maimon scan", "-sN": "TCP Null scan", "-sF": "TCP FIN scan", "-sX": "TCP Xmas scan" })[selectedScan] || "default TCP scan";
     const portLabel = portSpec ? `explicit ${portSpec}` : flags.has("-F") ? "fast profile (static sample subset)" : flags.has("--top-ports") ? `top ${options["--top-ports"]} among fixture rank` : "default top-ports profile (only stored fixture rows shown)";
     const lines = [
       "Starting Nmap (HACKHUB LAB v11 · SIMULATION)",
@@ -1428,7 +1431,7 @@
     if (command === "id") {
       const username = user, uid = white ? 1001 : 1002, gid = 1001, groups = [1001, 27];
       const selectors = ["-u", "-g", "-G"].filter(flag => flags.has(flag));
-      if (flags.has("-n") && flags.has("-r")) return fail(["id: -n/--name과 -r/--real은 동시에 사용할 수 없습니다."]);
+
       if ((flags.has("-n") || flags.has("-r")) && !selectors.length) return fail(["id: -n 또는 -r은 -u, -g, -G 중 하나와 함께 사용해야 합니다."]);
       if (selectors.length) {
         const out = [];
