@@ -276,11 +276,6 @@
           const [a, b] = spec.split("-").map(Number);
           if (a < 0 || b > 65535 || a > b) return fail([`nmap: port range error ${part} (0-65535)`]);
           protos.forEach(proto => NMAP_FIXTURE.forEach(row => { if (row.proto === proto && row.port >= a && row.port <= b) wanted.add(`${proto}:${row.port}`); }));
-          wanted.add(`${proto}:${n}`);
-        } else if (/^\d+-\d+$/.test(spec)) {
-          const [a, b] = spec.split("-").map(Number);
-          if (a < 1 || b > 65535 || a > b) return fail([`nmap: 포트 범위 오류 '${part}' (1~65535, 시작값 ≤ 끝값)`]);
-          NMAP_FIXTURE.forEach(row => { if (row.proto === proto && row.port >= a && row.port <= b) wanted.add(`${proto}:${row.port}`); });
         } else return fail([`nmap: 잘못된 포트 지정 '${part}'. 예: -p 80 또는 -p 22,80,443`]);
       }
       chosen = NMAP_FIXTURE.filter(row => wanted.has(`${row.proto}:${row.port}`));
