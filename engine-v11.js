@@ -995,14 +995,14 @@
     const patterns = [];
     const expressionOptions = options["-e"] === undefined ? [] : (Array.isArray(options["-e"]) ? options["-e"] : [options["-e"]]);
     expressionOptions.forEach(value => patterns.push(String(value)));
+    const patternFiles = options["-f"] === undefined ? [] : (Array.isArray(options["-f"]) ? options["-f"] : [options["-f"]]);
     const hasExplicitPattern = expressionOptions.length > 0 || patternFiles.length > 0;
     const positionalPattern = hasExplicitPattern ? null : args[0];
     if (positionalPattern !== null && positionalPattern !== undefined) patterns.push(String(positionalPattern));
-    const patternFiles = options["-f"] === undefined ? [] : (Array.isArray(options["-f"]) ? options["-f"] : [options["-f"]]);
     for (const rawPatternFile of patternFiles) {
       const patternFile = normalizeVirtualPath(rawPatternFile);
       const fileContents = virtualFileContents(patternFile);
-      if (fileContents === null) return flags.has("-s") ? ok([]) : fail([`grep: ${rawPatternFile}: 패턴 파일이 없습니다.`]);
+      if (fileContents === null) return fail(flags.has("-s") ? [] : [`grep: ${rawPatternFile}: pattern file not found`]);
       patterns.push(...fileContents.replace(/\r?\n$/, "").split(/\r?\n/).filter(line => line.length > 0));
     }
     if (flags.has("-E") && flags.has("-F")) return fail(["grep: -E(확장 정규식)와 -F(고정 문자열)는 함께 사용할 수 없습니다."]);
@@ -1017,7 +1017,7 @@
 
     const files = [];
     for (const rawPath of paths) {
-      const normalized = normalizeVirtualPath(rawPath);
+      const normalized = normalizeVirtualPath(rawPath, state.cwd);
       const content = virtualFileContents(normalized);
       if (content !== null) { files.push({ path: normalized, content }); continue; }
       if (VIRTUAL_DIRS[normalized]) {
