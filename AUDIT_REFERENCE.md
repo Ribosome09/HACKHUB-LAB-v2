@@ -222,3 +222,63 @@ node tests/run-all.js
 - [GNU tail](https://www.gnu.org/software/coreutils/manual/html_node/tail-invocation.html)
 - [lsof(8)](https://man7.org/linux/man-pages/man8/lsof.8.html)
 - [systemctl(1)](https://www.freedesktop.org/software/systemd/man/latest/systemctl)
+
+---
+
+## 8. 2026-12-03 후속 수정 반영 결과
+
+아래 항목은 위의 과거 재현표에서 지적된 문제를 기준으로 후속 수정했다. 기존 재현표는 수정 전 기록이므로 삭제하지 않고, 현재 상태를 이 절에서 정정한다.
+
+### 수정 반영
+
+| 이전 ID | 후속 수정 |
+|---|---|
+| NM-01 | TCP와 UDP의 합성 스캔 조합을 허용하고 결과 프로토콜을 구분 |
+| NM-02 | `-p`의 `T:` / `U:` 지정자가 다음 지정자까지 유지되도록 수정 |
+| NM-03 | 명시 포트 0 허용 |
+| NM-04 | 제한된 서비스 이름 매핑 추가 |
+| NM-06 | `-sO -p`에서 IP 프로토콜 번호 목록·범위 선택 |
+| NM-07 | `-r` 출력 표를 포트 번호 오름차순으로 정렬 |
+| IP-01 / IP-02 | `ip` 옵션 처리의 재귀 재파싱 제거 |
+| IP-03 / IP-05 | iproute2 JSON 경로에서 설명 문구를 데이터 출력과 분리 |
+| IP-04 | `ip neigh get ADDRESS dev DEVICE`의 단일 항목 선택 |
+| SS-01 / SS-02 | `ss state`, `dport`, `sport` 필터 처리 |
+| SS-03 | `netstat`의 알 수 없는 위치 인수를 오류로 처리 |
+| TR-01 | IPv6 전용 경유지 fixture 출력 |
+| CU-01 | `curl -s`에서도 전송 실패 상태 유지 |
+| CU-02 | 다중 URL을 조용히 무시하지 않고 명시적으로 거부 |
+| CU-03 | 요청 메서드와 본문 안내 문구 일치 |
+| GR-01 / GR-02 | `grep -e`와 파일 인수 분리, `-s`의 오류 상태 유지 |
+| GR-03 | context 옵션을 지정한 검색 결과 사이에 그룹 구분선 표시 |
+| PS-01 / PS-02 | `ps --sort`의 기본 오름차순과 `-` 내림차순 지원 |
+| WH-01 | `who -b -H` 이벤트 전용 출력에도 헤더 표시 |
+| DF-01 | `df`의 여러 경로 인수를 각각 파일시스템 fixture에 매핑 |
+| ID-01 | `id -n -r -u` 조합 거부 제거 |
+| SH-01 / SH-02 | `cat`, `head`, `tail`의 여러 파일 인수 처리 |
+| SH-03 | `ls`의 여러 디렉터리 인수 처리 |
+| SH-04 | `cd`의 추가 위치 인수 거부 |
+| LS-01 | `lsof -i@host` 형태의 붙여 쓴 선택자 정규화 |
+| SY-01 | systemd unit-file enablement 상태를 runtime active 상태와 분리 |
+| SY-02 | `systemctl status`와 `show`에서 생략된 `.service` suffix 처리 |
+| SY-03 | unit별 Main PID fixture를 구분하고 PID가 없는 항목은 생략 |
+| WF-01 | `vuln-review --profile` 허용 값 검증 |
+| WF-02 | 재점검을 실제 해결로 표시하지 않고 `fixture-passed`로 분리 |
+| WF-03 | finding별 기대 증거 source와 다른 source 입력 거부 |
+
+### 기계 판독 출력
+
+JSON/CSV/짧은 출력 경로의 후행 안내 문구를 제거하거나 별도 반환하도록 수정했다. 적용 범위에는 iproute2 JSON, journalctl JSON/cat, dig +short, asset-inventory JSON/CSV, report JSON, timeline JSON, system-map JSON 및 HACKHUB 워크플로 report JSON이 포함된다.
+
+### 아직 실제 도구와 같지 않은 부분
+
+- Nmap은 여전히 저장된 소수의 합성 포트·서비스 데이터만 표시한다. 실제 기본 top-1000 포트 데이터베이스나 실시간 프로브를 수행하지 않는다.
+- Nmap 서비스 이름·포트 범위·스캔 조합은 제한된 호환 프로필이다. 모든 Nmap 옵션과 wildcard·생략 범위까지 구현한 것은 아니다.
+- iproute2, ss, netstat, traceroute, curl, dig, grep, ps, systemctl, lsof는 실제 OS/커널/프로세스/네트워크를 조회하지 않는다.
+- GNU grep 정규식은 제한된 BRE/ERE 호환 계층이며 전체 POSIX/GNU 정규식 엔진과 같지 않다.
+- `curl` 다중 URL은 아직 처리하지 않고 명시적으로 거부한다.
+- 읽기 전용 정책상 서비스 시작·중지, 방화벽 변경, 실제 계정·파일·네트워크 변경은 수행하지 않는다.
+- 모바일 실제 기기에서 터미널 키보드, 스크롤, 접근성, 레이아웃을 직접 검증한 것은 아니다.
+
+### 후속 검증 범위
+
+GitHub Actions에서 JavaScript 문법 검사와 `tests/compatibility-smoke.js` 회귀 검사가 통과했다. 이 검사는 소스 수준의 회귀 확인이며, 실제 Linux 도구와의 전체 기능 동등성 또는 브라우저 E2E 테스트를 의미하지 않는다.
