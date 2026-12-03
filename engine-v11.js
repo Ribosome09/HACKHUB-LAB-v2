@@ -249,7 +249,16 @@
 
     const selectedScan = scanModes[0] || "default";
     if (selectedScan === "-sO") {
-      const protocols = [{ number: 1, name: "icmp", state: "supported" }, { number: 6, name: "tcp", state: "supported" }, { number: 17, name: "udp", state: "supported" }, { number: 47, name: "gre", state: "not-observed" }];
+      const allProtocols = [{ number: 1, name: "icmp", state: "supported" }, { number: 6, name: "tcp", state: "supported" }, { number: 17, name: "udp", state: "supported" }, { number: 47, name: "gre", state: "not-observed" }];
+      const requested = String(options["-p"] || "1,6,17,47").split(",");
+      const wanted = new Set();
+      for (const item of requested) {
+        const range = /^(\d+)-(\d+)$/.exec(item);
+        if (range) { const lo = Number(range[1]), hi = Number(range[2]); if (lo < 0 || hi > 255 || lo > hi) return fail(["nmap -sO: protocol range must be 0-255"]); for (let n = lo; n <= hi; n++) wanted.add(n); }
+        else if (/^\d+$/.test(item) && Number(item) <= 255) wanted.add(Number(item));
+        else return fail(["nmap -sO: use protocol numbers 0-255 with -p"]);
+      }
+      const protocols = allProtocols.filter(row => wanted.has(row.number));
       const lines = ["Starting Nmap IP protocol scan (HACKHUB SIMULATION)", `Nmap report for ${target}`, "PROTO  STATE          NAME", ...protocols.map(row => `${String(row.number).padEnd(6)} ${row.state.padEnd(14)} ${row.name}`), "[SIMULATION] IP protocol records only; no TCP/UDP port table and no packets sent."];
       return ok(lines);
     }
@@ -261,10 +270,13 @@
     let chosen;
     if (portSpec) {
       const wanted = new Set();
+      let currentProto = udpMode ? "udp" : "tcp";
+      let hasProtocolQualifier = false;
       for (const rawPart of String(portSpec).split(",")) {
         const part = rawPart.trim();
         const prefix = /^(T|U):/i.exec(part);
-        const protos = prefix ? [prefix[1].toUpperCase() === "U" ? "udp" : "tcp"] : mixedTcpUdp ? ["tcp", "udp"] : [udpMode ? "udp" : "tcp"];
+        if (prefix) { currentProto = prefix[1].toUpperCase() === "U" ? "udp" : "tcp"; hasProtocolQualifier = true; }
+        const protos = prefix || hasProtocolQualifier ? [currentProto] : mixedTcpUdp ? ["tcp", "udp"] : [currentProto];
         const spec = prefix ? part.slice(prefix[0].length) : part;
         const servicePorts = { ftp: 21, ssh: 22, telnet: 23, smtp: 25, domain: 53, dns: 53, http: 80, pop3: 110, imap: 143, https: 443, mysql: 3306 };
         const isNumber = /^\d+$/.test(spec);
@@ -331,6 +343,7 @@
         version: ""
       }));
     }
+    if (flags.has("-r")) chosen.sort((a, b) => a.port - b.port);
     if (flags.has("--open")) chosen = chosen.filter(row => ["open", "open|filtered"].includes(row.state));
 
     const versionRequested = flags.has("-sV") || flags.has("-A");
@@ -520,6 +533,14 @@
     }
     if (object === "neigh") {
       const rows = [{ dst: "192.0.2.1", dev: "eth0", lladdr: "02:00:00:00:00:01", state: "REACHABLE" }, { dst: "192.0.2.53", dev: "eth0", lladdr: "02:00:00:00:00:53", state: "STALE" }];
+      if (action === "get") {
+        const destination = args[objectIndex + 2], devIndex = args.indexOf("dev", objectIndex + 2), device = devIndex >= 0 ? args[devIndex + 1] : null;
+        if (!destination || !device) return fail(["ip neigh get: usage is ip neigh get ADDRESS dev DEVICE"]);
+        const entry = rows.find(row => row.dst === destination && row.dev === device);
+        if (!entry) return fail(["RTNETLINK answers: No entry (synthetic fixture)"]);
+        if (flags.has("-j")) return ok([JSON.stringify(entry, null, flags.has("-p") ? 2 : 0)]);
+        return ok([`${entry.dst} dev ${entry.dev} lladdr ${entry.lladdr} ${entry.state}`, "[SIMULATION] One local neighbor fixture; no kernel table queried."]);
+      }
       if (flags.has("-j")) return ok([JSON.stringify(rows, null, flags.has("-p") ? 2 : 0)]);
       return ok((flags.has("-br") ? ["ADDRESS DEV STATE", ...rows.map(row => `${row.dst} ${row.dev} ${row.state}`)] : rows.map(row => `${row.dst} dev ${row.dev} lladdr ${row.lladdr} ${row.state}`)).concat("[SIMULATION] Synthetic neighbor table."));
     }
