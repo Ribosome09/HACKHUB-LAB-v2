@@ -1375,6 +1375,7 @@ function runSimulatedCommandCore(raw, white) {
     rows = rows.slice(0, Math.max(1, Math.min(100, Number(options["-n"] || rows.length))));
     const format = String(options["-o"] || "short");
     const formatted = rows.map(row => format === "json" ? JSON.stringify({ MESSAGE: row.text, PRIORITY: row.level, UNIT: row.unit }) : format === "cat" ? row.text.split(": ").slice(1).join(": ") : format === "verbose" ? `${row.text}\n    PRIORITY=${row.level} UNIT=${row.unit}` : row.text);
+    if (format === "cat") return ok(rows.map(row => row.text.split(": ").slice(1).join(": ")));
     if (format === "json") return ok(formatted);
     return ok([`-- Logs (boot=${options["-b"] || "current"}, priority=${priority}, unit=${options["-u"] || "all"}, since=${options["--since"] || "all"}, until=${options["--until"] || "now"}, output=${format}) SAMPLE --`, ...formatted, ...(flags.has("--no-pager") ? ["Pager: disabled (--no-pager)"] : []), "[SIMULATION] System journal was not queried."]);
   }
