@@ -969,8 +969,9 @@
     const patterns = [];
     const expressionOptions = options["-e"] === undefined ? [] : (Array.isArray(options["-e"]) ? options["-e"] : [options["-e"]]);
     expressionOptions.forEach(value => patterns.push(String(value)));
-    const positionalPattern = args.find(item => !item.startsWith("/"));
-    if (positionalPattern !== undefined) patterns.push(String(positionalPattern));
+    const hasExplicitPattern = expressionOptions.length > 0 || patternFiles.length > 0;
+    const positionalPattern = hasExplicitPattern ? null : args[0];
+    if (positionalPattern !== null && positionalPattern !== undefined) patterns.push(String(positionalPattern));
     const patternFiles = options["-f"] === undefined ? [] : (Array.isArray(options["-f"]) ? options["-f"] : [options["-f"]]);
     for (const rawPatternFile of patternFiles) {
       const patternFile = normalizeVirtualPath(rawPatternFile);
@@ -979,7 +980,7 @@
       patterns.push(...fileContents.replace(/\r?\n$/, "").split(/\r?\n/).filter(line => line.length > 0));
     }
     if (flags.has("-E") && flags.has("-F")) return fail(["grep: -E(확장 정규식)와 -F(고정 문자열)는 함께 사용할 수 없습니다."]);
-    const paths = args.filter(item => item.startsWith("/"));
+    const paths = hasExplicitPattern ? args : args.slice(1);
     if (!patterns.length) return fail(["grep: 검색 패턴이 필요합니다. -e PATTERN, -f FILE 또는 PATTERN 형식을 사용하세요."]);
     if (!paths.length) return fail(["grep: 검색할 파일 또는 디렉터리 경로가 필요합니다.", "예: grep -n 'Failed password' /var/log/auth.log"]);
     const maxMatches = options["-m"] === undefined ? Infinity : Number(options["-m"]);
@@ -1001,7 +1002,7 @@
       }
       if (!flags.has("-s")) return fail([`grep: ${rawPath}: 가상 파일 또는 디렉터리를 찾을 수 없습니다.`]);
     }
-    if (!files.length) return ok([]);
+    if (!files.length) return flags.has("-s") ? fail([]) : ok([]);
 
     const compilePattern = source => {
       const regexText = flags.has("-F") ? escapeRegExp(source) : flags.has("-E") ? source : breToJs(source);
@@ -1356,8 +1357,14 @@
     const { flags, args } = p;
     // GNU df processes scale options in order; the last scale option wins.
     const unitOption = p.parsed.options.filter(item => ["-h", "-H", "-k", "-m"].includes(item.flag)).at(-1)?.flag || "-k";
-    const fs = [{ name: "/dev/vda1", type: "ext4", total: 40 * 1024 ** 3, used: 18 * 1024 ** 3, avail: 20 * 1024 ** 3, mounted: "/", inodeTotal: 262144, inodeUsed: 48210 }, { name: "tmpfs", type: "tmpfs", total: 2 * 1024 ** 3, used: 10 * 1024 ** 2, avail: 2038 * 1024 ** 2, mounted: "/run", inodeTotal: 131072, inodeUsed: 220 }];
-    if (args.length && !["/", "/home", "/var", "/run"].includes(args[0])) return fail([`df: '${args[0]}'은 fixture에 없습니다.`]);
+    const allFs = [{ name: "/dev/vda1", type: "ext4", total: 40 * 1024 ** 3, used: 18 * 1024 ** 3, avail: 20 * 1024 ** 3, mounted: "/", inodeTotal: 262144, inodeUsed: 48210 }, { name: "tmpfs", type: "tmpfs", total: 2 * 1024 ** 3, used: 10 * 1024 ** 2, avail: 2038 * 1024 ** 2, mounted: "/run", inodeTotal: 131072, inodeUsed: 220 }];
+    const fs = [];
+    if (!args.length) fs.push(...allFs);
+    else for (const target of args) {
+      const row = ["/", "/home", "/var", "/usr", "/dev/vda1"].includes(target) ? allFs[0] : ["/run", "tmpfs"].includes(target) ? allFs[1] : null;
+      if (!row) return fail(["df: " + target + " is not in the training fixture"]);
+      if (!fs.includes(row)) fs.push(row);
+    }
     if (flags.has("-i")) return ok([flags.has("-T") ? "Filesystem       Type   Inodes  IUsed  IFree IUse% Mounted on" : "Filesystem       Inodes  IUsed  IFree IUse% Mounted on", ...fs.map(row => `${row.name.padEnd(16)} ${flags.has("-T") ? row.type.padEnd(6) + " " : ""}${String(row.inodeTotal).padStart(7)} ${String(row.inodeUsed).padStart(6)} ${String(row.inodeTotal-row.inodeUsed).padStart(6)} ${String(Math.round(row.inodeUsed/row.inodeTotal*100)).padStart(4)}% ${row.mounted}`), "[SIMULATION] Inode usage fixture."]);
     const posixUnit = unitOption === "-h" || unitOption === "-H" ? "Size" : unitOption === "-m" ? "1M-blocks" : "1024-blocks";
     const header = flags.has("-P")
