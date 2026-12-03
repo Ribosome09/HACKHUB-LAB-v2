@@ -24,6 +24,9 @@ function createLab() {
     run: (command, white) => runSimulatedCommand(command, white),
     white: COMMANDS_WHITE,
     black: COMMANDS_BLACK,
+    optionCatalog: OPTION_CATALOG,
+    tokenize: raw => tokenize(raw),
+    parse: (command, args) => parseCommandOptions(command, args),
     targetIp: LAB_IP,
     targetHost: LAB_HOST
   })`, context);
@@ -39,7 +42,8 @@ const lab = createLab();
 assert.equal(lab.targetIp, "192.0.2.10", "one fixed documentation-only IP must be used by the lab");
 assert.ok(!fs.readFileSync("script.js", "utf8").includes("192.168.0."), "random LAN-style target IPs must not be generated");
 
-const uniqueMenuCommands = new Set([...lab.white, ...lab.black].map(item => item.name));
+const allMenuItems = [...lab.white, ...lab.black];
+const uniqueMenuCommands = new Set(allMenuItems.map(item => item.name));
 assert.equal(uniqueMenuCommands.size, 76, "menu count documented in README must match the source catalog");
 
 let executed = 0;
@@ -55,6 +59,63 @@ for (const [pathName, commands, isWhite] of [
   }
 }
 console.log(`menu command examples: PASS (${executed} examples across both paths)`);
+
+// Verify that Nmap option combinations change the selected data, not just the help text.
+const nmapDefault = output(lab.run("nmap -sV training-target.local", true));
+const nmapOnly80 = output(lab.run("nmap -sV -p 80 training-target.local", true));
+const nmapPorts = output(lab.run("nmap -sV -p 22,80,443 training-target.local", true));
+const nmap80WithoutVersion = output(lab.run("nmap -p 80 training-target.local", true));
+assert.ok(nmapDefault.includes("22/tcp") && nmapDefault.includes("443/tcp"), "Nmap -sV without -p must use the default TCP fixture selection");
+assert.ok(nmapDefault.includes("OpenSSH 9.2") && nmapDefault.includes("nginx 1.24"), "Nmap -sV must show versions for open fixture services");
+assert.ok(nmapOnly80.includes("80/tcp") && !nmapOnly80.includes("22/tcp") && !nmapOnly80.includes("443/tcp"), "Nmap -sV -p 80 must show only the explicitly selected port");
+assert.ok(nmapOnly80.includes("nginx 1.24"), "Nmap -sV -p 80 must retain version detection for the selected open service");
+assert.ok(nmapPorts.includes("22/tcp") && nmapPorts.includes("80/tcp") && nmapPorts.includes("443/tcp"), "Nmap -p 22,80,443 must select each requested port");
+assert.ok(!nmapPorts.includes("3306/tcp") && !nmapPorts.includes("8080/tcp"), "Nmap explicit -p must exclude unrequested fixture ports");
+assert.ok(!nmap80WithoutVersion.includes("VERSION") && !nmap80WithoutVersion.includes("nginx 1.24"), "Nmap -p 80 without -sV must not display a service version");
+console.log("Nmap option-dependent results: PASS (-sV, -sV -p 80, -sV -p 22,80,443, -p 80)");
+
+// Execute every option definition independently using a valid positional example for its command.
+// This catches declared options that are not wired to an executable command path or crash the engine.
+const exampleByCommand = new Map();
+for (const item of allMenuItems) if (!exampleByCommand.has(item.name)) exampleByCommand.set(item.name, item);
+let optionCases = 0;
+const optionFailures = [];
+for (const [command, definitions] of Object.entries(lab.optionCatalog)) {
+  const menuItem = exampleByCommand.get(command);
+  assert.ok(menuItem, `option catalog command '${command}' must exist in one learning path`);
+  const isWhite = lab.white.some(item => item.name === command);
+  const baseTokens = lab.tokenize(menuItem.example).slice(1);
+  const baseParsed = lab.parse(command, baseTokens);
+  assert.equal(baseParsed.errors.length, 0, `base example for '${command}' must parse before option matrix`);
+  let positionals = [...baseParsed.positionals];
+
+  for (const definition of definitions) {
+    const flag = definition.flags[0];
+    // grep -e/-f supply their own pattern source; keep only the file operand(s).
+    if (command === "grep" && ["-e", "-f"].includes(flag)) positionals = [...baseParsed.positionals].slice(1);
+    else positionals = [...baseParsed.positionals];
+    const parts = [command, flag];
+    if (definition.value && !definition.optionalValue) {
+      const sample = definition.values?.[0] ?? "1";
+      parts.push(String(sample));
+    }
+    if (command === "date" && flag === "-d" && !definition.value) parts.push("yesterday");
+    parts.push(...positionals);
+    const input = parts.join(" ");
+    try {
+      const parsed = lab.parse(command, parts.slice(1));
+      assert.equal(parsed.errors.length, 0, `${command} ${flag} should parse as a declared option: ${parsed.errors.join("; ")}`);
+      const result = lab.run(input, isWhite);
+      const text = output(result);
+      assert.ok(!text.includes("명령을 찾을 수 없습니다:"), `${command} ${flag} did not reach a command handler`);
+    } catch (error) {
+      optionFailures.push(`${command} ${flag}: ${error.message}`);
+    }
+    optionCases++;
+  }
+}
+assert.deepEqual(optionFailures, [], `declared option execution failures:\n${optionFailures.join("\n")}`);
+console.log(`declared option matrix: PASS (${optionCases} individual option cases)`);
 
 for (const [name, command] of [
   ["Nmap", "nmap -sV training-target.local"],
