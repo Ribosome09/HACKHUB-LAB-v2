@@ -15,7 +15,7 @@ HACKHUB LAB은 HTML/CSS/JavaScript로 구성된 브라우저 기반 사이버보
 - `ss` 기본 연결·소켓, `-l` 대기 소켓, `-a` 전체 소켓 표시를 분리했습니다.
 - `who -b`/`-r`, `journalctl -p warning`, `curl -I`/`-i`/`-X HEAD`, `df` 단위 옵션, `free` 단위 충돌, `uptime -s` 등의 의미를 테스트와 함께 정리했습니다.
 - `fail2ban-client` 도움말 및 읽기 전용 명령 범위를 명확히 했습니다. `status`, `ping`, `version`만 가상 결과를 표시하고 상태 변경 명령은 거부합니다.
-- 전체 회귀 테스트를 한 번에 실행하는 `node tests/run-all.js`를 추가했습니다.
+- 앱의 실제 명령 처리 함수를 호출하는 `tests/runtime-regression.js`와 소스 회귀 검사 `tests/compatibility-smoke.js`를 유지합니다.
 
 ## 프로젝트 구성
 
