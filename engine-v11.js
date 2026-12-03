@@ -264,10 +264,18 @@
       for (const rawPart of String(portSpec).split(",")) {
         const part = rawPart.trim();
         const prefix = /^(T|U):/i.exec(part);
-        const proto = prefix ? (prefix[1].toUpperCase() === "U" ? "udp" : "tcp") : (udpMode ? "udp" : "tcp");
+        const protos = prefix ? [prefix[1].toUpperCase() === "U" ? "udp" : "tcp"] : mixedTcpUdp ? ["tcp", "udp"] : [udpMode ? "udp" : "tcp"];
         const spec = prefix ? part.slice(prefix[0].length) : part;
-        if (/^\d+$/.test(spec)) {
-          const n = Number(spec); if (n < 1 || n > 65535) return fail([`nmap: 포트 범위 오류 '${part}' (1~65535)`]);
+        const servicePorts = { ftp: 21, ssh: 22, telnet: 23, smtp: 25, domain: 53, dns: 53, http: 80, pop3: 110, imap: 143, https: 443, mysql: 3306 };
+        const isNumber = /^\d+$/.test(spec);
+        if (isNumber || Object.prototype.hasOwnProperty.call(servicePorts, spec.toLowerCase())) {
+          const n = isNumber ? Number(spec) : servicePorts[spec.toLowerCase()];
+          if (n < 0 || n > 65535) return fail([`nmap: port range error ${part} (0-65535)`]);
+          protos.forEach(proto => wanted.add(`${proto}:${n}`));
+        } else if (/^\d+-\d+$/.test(spec)) {
+          const [a, b] = spec.split("-").map(Number);
+          if (a < 0 || b > 65535 || a > b) return fail([`nmap: port range error ${part} (0-65535)`]);
+          protos.forEach(proto => NMAP_FIXTURE.forEach(row => { if (row.proto === proto && row.port >= a && row.port <= b) wanted.add(`${proto}:${row.port}`); }));
           wanted.add(`${proto}:${n}`);
         } else if (/^\d+-\d+$/.test(spec)) {
           const [a, b] = spec.split("-").map(Number);
