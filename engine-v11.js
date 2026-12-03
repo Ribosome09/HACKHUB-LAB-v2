@@ -1668,4 +1668,3 @@
 
   console.info("HACKHUB LAB v11 command engine loaded: static fixtures only.");
 })();
-})();
