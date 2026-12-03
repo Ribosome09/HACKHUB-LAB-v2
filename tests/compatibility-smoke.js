@@ -19,7 +19,10 @@ assert.ok(engine.includes("fileErrors = true") && engine.includes("return fileEr
 assert.ok(engine.includes("const allFs =") && engine.includes("for (const target of args)"), "df must process every target argument");
 assert.ok(engine.includes("if (action === \"get\")") && engine.includes("ip neigh get: usage"), "ip neigh get must select one address/device");
 assert.ok(engine.includes("const allProtocols =") && engine.includes("nmap -sO: protocol range"), "Nmap -sO must apply protocol number selection");
-assert.ok(engine.includes("if (flags.has(\"-r\")) chosen.sort((a, b) => a.port - b.port)"), "Nmap -r must sort fixture ports ascending");
+assert.ok(engine.includes("chosen.sort((a, b) => a.port - b.port || a.proto.localeCompare(b.proto))"), "Nmap result rows must be stably ordered by port");
+assert.ok(engine.includes("Port probe order: sequential (-r)"), "Nmap -r must describe sequential probe scheduling");
+assert.ok(engine.includes("row.rank <= 100"), "Nmap -F must use its fast top-100 profile");
+assert.ok(engine.includes("rawArgs.length === 0) return ok(formatCommandHelp(\"nmap\"))"), "Nmap without arguments must show usage help");
 assert.ok(engine.includes("let currentProto = udpMode ? \"udp\" : \"tcp\"") && engine.includes("hasProtocolQualifier"), "Nmap protocol qualifier must persist across comma-separated ports");
 assert.ok(engine.includes("const descending = rawKey.startsWith(\"-\")"), "ps sort direction must match the requested key");
 assert.ok(engine.includes("unitFileState"), "systemctl unit-file state must be independent from active state");
