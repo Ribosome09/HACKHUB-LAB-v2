@@ -34,7 +34,7 @@ HACKHUB LAB은 HTML/CSS/JavaScript로 구성된 브라우저 기반 사이버보
 
 ## 구현 범위
 
-현재 옵션 카탈로그는 **62개 명령**, **407개 옵션 정의**, **명령별 표기 455개**를 포함합니다. 이 숫자는 upstream Linux 도구 전체 옵션 수가 아니라 HACKHUB LAB에서 정의한 부분집합의 크기입니다. 같은 짧은 옵션이 여러 프로그램에서 각각 다른 의미로 쓰일 수 있으므로 명령별로 해석합니다.
+현재 화이트햇·블랙햇 메뉴에는 중복을 제외한 **76개 고유 명령어**가 등록되어 있습니다. 옵션은 각 명령의 학습 목적에 맞춘 부분집합이며, upstream Linux 도구의 전체 옵션 수나 완전한 호환성을 의미하지 않습니다. 같은 짧은 옵션도 명령마다 의미가 다를 수 있으므로 명령별로 해석합니다.
 
 ### 대표 동작
 
@@ -87,13 +87,14 @@ HACKHUB LAB은 HTML/CSS/JavaScript로 구성된 브라우저 기반 사이버보
 
 ## 테스트 방법
 
-Node.js가 설치되어 있으면 프로젝트 루트에서 다음 한 줄로 전체 테스트를 실행합니다.
+Node.js 22 이상이 설치되어 있으면 프로젝트 루트에서 아래 두 검사를 실행합니다.
 
 ```bash
-node tests/run-all.js
+node tests/runtime-regression.js
+node tests/compatibility-smoke.js
 ```
 
-테스트별 설명은 `tests/README.md`, 측정 결과는 `TEST_RESULTS.md`를 참고하세요.
+`runtime-regression.js`는 브라우저 실행 없이 실제 앱 명령 함수를 Node.js VM에서 호출해 메뉴 예제, 출력 구조, 주요 오류 처리를 확인합니다. `compatibility-smoke.js`는 소스 회귀 조건을 추가로 검사합니다. 두 검사 모두 실제 Linux 도구나 네트워크를 실행하지 않습니다. 테스트 설명은 `tests/README.md`, 결과는 `TEST_RESULTS.md`를 참고하세요.
 
 ## GitHub Pages 배포
 
