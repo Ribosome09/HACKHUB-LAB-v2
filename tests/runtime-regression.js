@@ -39,6 +39,9 @@ const lab = createLab();
 assert.equal(lab.targetIp, "192.0.2.10", "one fixed documentation-only IP must be used by the lab");
 assert.ok(!fs.readFileSync("script.js", "utf8").includes("192.168.0."), "random LAN-style target IPs must not be generated");
 
+const uniqueMenuCommands = new Set([...lab.white, ...lab.black].map(item => item.name));
+assert.equal(uniqueMenuCommands.size, 76, "menu count documented in README must match the source catalog");
+
 let executed = 0;
 for (const [pathName, commands, isWhite] of [
   ["whitehat", lab.white, true],
