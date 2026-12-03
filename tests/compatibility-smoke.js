@@ -28,7 +28,13 @@ assert.ok(engine.includes("const descending = rawKey.startsWith(\"-\")"), "ps so
 assert.ok(engine.includes("unitFileState"), "systemctl unit-file state must be independent from active state");
 assert.ok(engine.includes("too many arguments"), "cd must reject extra positional arguments");
 assert.ok(engine.includes("targets.flatMap(path =>") && engine.includes('["cat", "head", "tail"].includes(command)'), "multi-path shell display must be supported");
-assert.ok(engine.includes('token.startsWith("-i") && token !== "-i"'), "lsof attached -i selectors must be normalized");
+assert.ok(app.includes('original === "-i" && i + 1 < args.length') && app.includes('^-i(?:[46])?(?:TCP|UDP)?'), "lsof compact and separated -i selectors must be parsed by the shared option parser");
+assert.ok(engine.includes('const selector = String(options["-i"]'), "lsof must filter using the parsed -i selector");
+assert.ok(engine.includes('row.proto !== "tcp" ? row :') && engine.includes("const tcpStateMode = tcpScan || selectedScan"), "Nmap mixed TCP/UDP state handling must stay protocol-specific");
+assert.ok(engine.includes('"is-active","is-failed","is-enabled"') && engine.includes("function runSystemctl"), "systemctl read-only state queries must be implemented");
+assert.ok(engine.includes('Available applications:') && engine.includes('action === "app"'), "ufw application profile listing and info must be implemented");
+assert.ok(engine.includes("totalMatches === 0 && !fileErrors"), "grep no-match must not return success");
+assert.ok(engine.includes("let selectedInterfaces = interfaces;") && engine.includes('selectors[0] !== "dev"'), "ip address/link dev selector must be validated and applied");
 
 const grepStart = engine.indexOf("function runGrep");
 const grepEnd = engine.indexOf("\n  function ", grepStart + 20);

@@ -163,4 +163,32 @@ const multiCd = lab.run("cd /var/log /etc", true);
 assert.equal(multiCd.error, true, "cd must reject multiple directory arguments");
 
 console.log("output and error semantics: PASS");
+
+console.log("tool-specific compatibility edge cases:");
+const mixedNmap=output(lab.run("nmap -sA -sU -p T:22,U:53 training-target.local",true));
+assert.ok(mixedNmap.includes("22/tcp unfiltered"),"Nmap ACK semantics must apply to TCP in a combined TCP+UDP scan");
+assert.ok(mixedNmap.includes("53/udp open|filtered"),"Nmap UDP rows must retain UDP fixture states in a combined scan");
+const lsofTcp443=output(lab.run("lsof -nP -iTCP:443",true));
+assert.ok(lsofTcp443.includes("nginx")&&lsofTcp443.includes("443"),"lsof -iTCP:443 must return matching TCP/443 fixture rows");
+assert.ok(!lsofTcp443.includes("*:80")&&!lsofTcp443.includes("*:22"),"lsof -iTCP:443 must exclude other ports");
+assert.equal(output(lab.run("systemctl is-active nginx",true)).trim(),"active","systemctl is-active must resolve default .service suffix");
+assert.equal(output(lab.run("systemctl is-failed legacy-sync",true)).trim(),"failed","systemctl is-failed must report failed unit");
+assert.equal(output(lab.run("systemctl is-enabled app.socket",true)).trim(),"static","systemctl is-enabled must report unit-file state");
+const ufwApps=output(lab.run("ufw app list",true));
+assert.ok(ufwApps.includes("OpenSSH")&&ufwApps.includes("Nginx Full"),"ufw app list must enumerate profiles");
+assert.ok(lab.run("ufw app info Unknown",true).error,"ufw app info must reject unknown profiles");
+const iptablesNat=output(lab.run("iptables -t nat -S",true)),iptablesFilter=output(lab.run("iptables -S",true));
+assert.ok(iptablesNat.includes("DNAT")&&iptablesNat.includes("PREROUTING")&&!iptablesNat.includes("-A INPUT ACCEPT tcp"),"iptables nat table must use nat-specific chains and rules");
+assert.ok(iptablesFilter.includes("dpt:443")&&!iptablesFilter.includes("DNAT"),"iptables filter table must use its own rules");
+assert.ok(lab.run("iptables",true).error,"iptables without -L or -S must return usage/error");
+assert.ok(lab.run("iptables -t invalid -L",true).error,"iptables must reject unknown table");
+assert.ok(lab.run("grep NOT_PRESENT /var/log/auth.log",true).error,"grep no-match must return non-zero result");
+const grepCountNoMatch=lab.run("grep -c NOT_PRESENT /var/log/auth.log",true);
+assert.ok(grepCountNoMatch.error&&output(grepCountNoMatch).trim().startsWith("0"),"grep -c no-match must print zero and return status 1");
+const grepQuietWithMatchAndMissingFile=lab.run("grep -q -s Failed /var/log/auth.log /missing",true);
+assert.equal(grepQuietWithMatchAndMissingFile.error,false,"grep -q must return success when a match is found");
+assert.ok(lab.run("ip addr get 192.0.2.25",true).error,"ip address object must reject unsupported get action");
+const ipDev=output(lab.run("ip addr show dev eth0",true));
+assert.ok(ipDev.includes("eth0")&&!ipDev.includes("wlan0")&&!ipDev.includes("lo:"),"ip addr show dev IFACE must filter requested interface");
+
 console.log("runtime regression checks: PASS");

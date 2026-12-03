@@ -2,7 +2,7 @@ name: Validate and deploy HACKHUB LAB v11
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'fix/**']
   workflow_dispatch:
 
 permissions:
@@ -42,6 +42,7 @@ jobs:
           path: .
 
   deploy:
+    if: github.ref == 'refs/heads/main'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
