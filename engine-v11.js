@@ -1097,7 +1097,7 @@
       const fileRows = [];
       let previousIncluded = -2;
       [...included].sort((a,b) => a-b).forEach(index => {
-        if (before + after > 0 && index > previousIncluded + 1) fileRows.push("--");
+        if ((flags.has("-A") || flags.has("-B") || flags.has("-C")) && index > previousIncluded + 1) fileRows.push("--");
         previousIncluded = index;
         const isMatch = matchedIndexes.includes(index);
         const prefix = `${filePrefix}${flags.has("-n") ? `${index + 1}${isMatch ? ":" : "-"}` : ""}`;
