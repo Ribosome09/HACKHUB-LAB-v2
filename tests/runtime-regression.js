@@ -178,7 +178,7 @@ const ufwApps=output(lab.run("ufw app list",true));
 assert.ok(ufwApps.includes("OpenSSH")&&ufwApps.includes("Nginx Full"),"ufw app list must enumerate profiles");
 assert.ok(lab.run("ufw app info Unknown",true).error,"ufw app info must reject unknown profiles");
 const iptablesNat=output(lab.run("iptables -t nat -S",true)),iptablesFilter=output(lab.run("iptables -S",true));
-assert.ok(iptablesNat.includes("DNAT")&&!iptablesNat.includes("dpt:443"),"iptables nat table must not reuse filter rules");
+assert.ok(iptablesNat.includes("DNAT")&&iptablesNat.includes("PREROUTING")&&!iptablesNat.includes("-A INPUT ACCEPT tcp"),"iptables nat table must use nat-specific chains and rules");
 assert.ok(iptablesFilter.includes("dpt:443")&&!iptablesFilter.includes("DNAT"),"iptables filter table must use its own rules");
 assert.ok(lab.run("iptables",true).error,"iptables without -L or -S must return usage/error");
 assert.ok(lab.run("iptables -t invalid -L",true).error,"iptables must reject unknown table");
