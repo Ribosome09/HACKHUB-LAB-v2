@@ -15,6 +15,14 @@ assert.ok(engine.includes("const stateMap = { established:"), "ss state filter m
 assert.ok(engine.includes('statusUnavailable) return fail([])'), "curl -s must preserve failure status");
 assert.ok(engine.includes("if (flags.has(\"+short\")) return ok(answers)"), "dig +short must contain answer data only");
 assert.ok(engine.includes("const allFs =") && engine.includes("for (const target of args)"), "df must process every target argument");
+assert.ok(engine.includes("if (action === \"get\")") && engine.includes("ip neigh get: usage"), "ip neigh get must select one address/device");
+assert.ok(engine.includes("const allProtocols =") && engine.includes("nmap -sO: protocol range"), "Nmap -sO must apply protocol number selection");
+assert.ok(engine.includes("let currentProto = udpMode ? \"udp\" : \"tcp\"") && engine.includes("hasProtocolQualifier"), "Nmap protocol qualifier must persist across comma-separated ports");
+assert.ok(engine.includes("const descending = rawKey.startsWith(\"-\")"), "ps sort direction must match the requested key");
+assert.ok(engine.includes("unitFileState"), "systemctl unit-file state must be independent from active state");
+assert.ok(engine.includes("too many arguments"), "cd must reject extra positional arguments");
+assert.ok(engine.includes("targets.flatMap(path =>") && engine.includes('["cat", "head", "tail"].includes(command)'), "multi-path shell display must be supported");
+assert.ok(engine.includes('token.startsWith("-i") && token !== "-i"'), "lsof attached -i selectors must be normalized");
 
 const grepStart = engine.indexOf("function runGrep");
 const grepEnd = engine.indexOf("\n  function ", grepStart + 20);
@@ -24,6 +32,8 @@ assert.ok(grep.includes("const paths = hasExplicitPattern ? args : args.slice(1)
 
 assert.ok(workflow.includes('status: "fixture-passed"'), "retest must identify fixture-only status");
 assert.ok(workflow.includes("NOT A REAL REMEDIATION VERIFICATION"), "retest must not imply real-world remediation");
+assert.ok(workflow.includes('validateValue(options["--profile"], ["baseline", "owasp"], "--profile")'), "vuln-review profile must be validated");
+assert.ok(workflow.includes("expected evidence source is"), "evidence source must match the finding type");
 assert.ok(workflow.includes('if (format === "json") return ok([JSON.stringify(report, null, 2)]);'), "workflow JSON must not contain prose");
 assert.ok(app.includes('JSON.stringify(assets, null, 2)]'), "asset inventory JSON must not contain prose");
 
