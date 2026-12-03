@@ -7,7 +7,7 @@
 "use strict";
 
 const LAB_HOST = "training-target.local";
-const LAB_IP = typeof window !== "undefined" && window.document ? `192.168.0.${Math.floor(Math.random() * 254) + 1}` : "192.0.2.10";
+const LAB_IP = "192.0.2.10"; // RFC 5737 TEST-NET-1: fixed documentation-only target for every simulator command.
 
 /* ===================== COMMAND LIBRARY ===================== */
 const COMMANDS_WHITE = [
