@@ -183,7 +183,7 @@
     { port: 3306, proto: "tcp", state: "filtered", service: "mysql", version: "", reason: "no-response", rstWindow: null, rank: 4 },
     { port: 8080, proto: "tcp", state: "closed", service: "http-proxy", version: "", reason: "reset", rstWindow: 0, rank: 5 },
     { port: 25, proto: "tcp", state: "closed", service: "smtp", version: "", reason: "reset", rstWindow: 0, rank: 6 },
-    { port: 53, proto: "udp", state: "open", service: "domain", version: "BIND 9.18 (sample)", reason: "udp-response", rank: 1 }
+    { port: 53, proto: "udp", state: "open|filtered", service: "domain", version: "", reason: "no-response", rank: 1 }
   ];
 
   function runNmap(rawArgs, white) {
@@ -278,22 +278,17 @@
         if (prefix) { currentProto = prefix[1].toUpperCase() === "U" ? "udp" : "tcp"; hasProtocolQualifier = true; }
         const protos = prefix || hasProtocolQualifier ? [currentProto] : mixedTcpUdp ? ["tcp", "udp"] : [currentProto];
         const spec = prefix ? part.slice(prefix[0].length) : part;
-        const servicePorts = { ftp: 21, ssh: 22, telnet: 23, smtp: 25, domain: 53, dns: 53, http: 80, www: 80, pop3: 110, imap: 143, https: 443, "http-proxy": 8080, mysql: 3306 };
+        const servicePorts = { ftp: 21, ssh: 22, telnet: 23, smtp: 25, domain: 53, dns: 53, http: 80, pop3: 110, imap: 143, https: 443, mysql: 3306 };
         const isNumber = /^\d+$/.test(spec);
         if (isNumber || Object.prototype.hasOwnProperty.call(servicePorts, spec.toLowerCase())) {
           const n = isNumber ? Number(spec) : servicePorts[spec.toLowerCase()];
           if (n < 0 || n > 65535) return fail([`nmap: port range error ${part} (0-65535)`]);
           protos.forEach(proto => wanted.add(`${proto}:${n}`));
-        } else if (/^\d*-\d*$/.test(spec) && spec.includes("-")) {
-          const [startText, endText] = spec.split("-");
-          const a = startText === "" ? 1 : Number(startText);
-          const b = endText === "" ? 65535 : Number(endText);
-          if (a < 0 || b > 65535 || a > b) return fail([\`nmap: port range error \${part} (0-65535)\`]);
-          protos.forEach(proto => NMAP_FIXTURE.forEach(row => { if (row.proto === proto && row.port >= a && row.port <= b) wanted.add(\`\${proto}:\${row.port}\`); }));
-        } else if (/[*?]/.test(spec) && /^[a-z0-9*?-]+$/i.test(spec)) {
-          const pattern = spec.toLowerCase().replace(/\\*/g, ".*").replace(/\\?/g, ".");
-          const matcher = new RegExp(\`^\${pattern}$\`, "i");
-          protos.forEach(proto => NMAP_FIXTURE.forEach(row => { if (row.proto === proto && matcher.test(row.service)) wanted.add(\`\${proto}:\${row.port}\`); }));        } else return fail([`nmap: 잘못된 포트 지정 '${part}'. 예: -p 80 또는 -p 22,80,443`]);
+        } else if (/^\d+-\d+$/.test(spec)) {
+          const [a, b] = spec.split("-").map(Number);
+          if (a < 0 || b > 65535 || a > b) return fail([`nmap: port range error ${part} (0-65535)`]);
+          protos.forEach(proto => NMAP_FIXTURE.forEach(row => { if (row.proto === proto && row.port >= a && row.port <= b) wanted.add(`${proto}:${row.port}`); }));
+        } else return fail([`nmap: 잘못된 포트 지정 '${part}'. 예: -p 80 또는 -p 22,80,443`]);
       }
       chosen = NMAP_FIXTURE.filter(row => wanted.has(`${row.proto}:${row.port}`));
     } else if (flags.has("-F")) {
@@ -316,16 +311,11 @@
           const n = Number(spec); if (n < 1 || n > 65535) return fail([`nmap: 제외 포트 '${item}'는 1~65535 범위여야 합니다.`]);
           excluded.add(`${proto}:${n}`);
         }
-        else if (/^\d*-\d*$/.test(spec) && spec.includes("-")) {
-          const [startText, endText] = spec.split("-");
-          const a = startText === "" ? 1 : Number(startText);
-          const b = endText === "" ? 65535 : Number(endText);
-          if (a < 1 || b > 65535 || a > b) return fail([\`nmap: 잘못된 제외 포트 범위 '\${item}'\`]);
-          NMAP_FIXTURE.forEach(row => { if (row.proto === proto && row.port >= a && row.port <= b) excluded.add(\`\${proto}:\${row.port}\`); });
-        } else if (/[*?]/.test(spec) && /^[a-z0-9*?-]+$/i.test(spec)) {
-          const pattern = spec.toLowerCase().replace(/\\*/g, ".*").replace(/\\?/g, ".");
-          const matcher = new RegExp(\`^\${pattern}$\`, "i");
-          NMAP_FIXTURE.forEach(row => { if (row.proto === proto && matcher.test(row.service)) excluded.add(\`\${proto}:\${row.port}\`); });        } else return fail([`nmap: 잘못된 제외 포트 '${item}'`]);
+        else if (/^\d+-\d+$/.test(spec)) {
+          const [a, b] = spec.split("-").map(Number);
+          if (a < 1 || b > 65535 || a > b) return fail([`nmap: 잘못된 제외 포트 범위 '${item}'`]);
+          NMAP_FIXTURE.forEach(row => { if (row.proto === proto && row.port >= a && row.port <= b) excluded.add(`${proto}:${row.port}`); });
+        } else return fail([`nmap: 잘못된 제외 포트 '${item}'`]);
       }
       chosen = chosen.filter(row => !excluded.has(`${row.proto}:${row.port}`));
     }
