@@ -1160,11 +1160,27 @@
     const action = String(args[0] || "status").toLowerCase();
     const sub = String(args[1] || "").toLowerCase();
     const forbidden = new Set(["enable", "disable", "reset", "allow", "deny", "reject", "limit", "delete", "insert", "route"]);
-    if (forbidden.has(action)) return fail([`ufw ${action}: 이 프로젝트는 읽기 전용으로 방화벽 정책 변경을 지원하지 않습니다.`, "지원 조회: ufw status [verbose|numbered] · ufw show added · ufw version"]);
-    if (action === "version") return ok(["ufw 0.36 (synthetic compatibility label)"]);
-    if (action === "show" && sub === "added") return ok(["Added user rules (SAMPLE)", "ufw allow 80/tcp", "ufw allow 443/tcp", "[SIMULATION] Rules are documentation samples only."]);
-    if (action !== "status") return fail(["ufw: 이 학습 프로필은 status, show added, version만 지원합니다."]);
-    if (!["", "verbose", "numbered"].includes(sub)) return fail([`ufw status: 알 수 없는 인수 '${sub}'`]);
+    if (forbidden.has(action) || (action === "app" && ["update", "default"].includes(sub))) {
+      return fail([`ufw ${action} ${sub}: 이 프로젝트는 읽기 전용으로 방화벽·프로필 변경을 지원하지 않습니다.`, "지원 조회: ufw status [verbose|numbered] · ufw app list · ufw app info PROFILE · ufw show added · ufw version"]);
+    }
+    if (action === "version") return ok(["ufw 0.36 (synthetic compatibility label; not an installed version)"]);
+    if (action === "show" && sub === "added" && args.length === 2) return ok(["Added user rules (SAMPLE)", "ufw allow 80/tcp", "ufw allow 443/tcp", "[SIMULATION] Rules are documentation samples only."]);
+    if (action === "app") {
+      const profiles = {
+        OpenSSH: { title: "OpenSSH", ports: "22/tcp", description: "Secure shell server profile (sample)" },
+        "Nginx Full": { title: "Nginx Full", ports: "80,443/tcp", description: "HTTP and HTTPS web server profile (sample)" },
+        "Nginx HTTP": { title: "Nginx HTTP", ports: "80/tcp", description: "HTTP web server profile (sample)" }
+      };
+      if (sub === "list" && args.length === 2) return ok(["Available applications:", ...Object.keys(profiles).map(name => `  ${name}`), "[SIMULATION] Static application profile catalogue."]);
+      if (sub === "info" && args.length === 3) {
+        const profile = profiles[args[2]];
+        if (!profile) return fail([`ufw app info: 알 수 없는 fixture profile '${args[2]}'`]);
+        return ok([`Profile: ${profile.title}`, `Title: ${profile.title}`, `Ports: ${profile.ports}`, `Description: ${profile.description}`, "[SIMULATION] Profile metadata only; no firewall rule was changed."]);
+      }
+      return fail(["조회 전용 지원: ufw app list · ufw app info PROFILE", "app update/default 등 프로필 변경 명령은 비활성화되어 있습니다."]);
+    }
+    if (action !== "status") return fail(["ufw: 이 학습 프로필은 status, app list/info, show added, version만 지원합니다."]);
+    if (args.length > 2 || !["", "verbose", "numbered"].includes(sub)) return fail([`ufw status: 알 수 없거나 추가적인 인수 '${args.slice(1).join(" ")}'`]);
     const rules = ["22/tcp ALLOW IN 192.0.2.0/24", "80/tcp ALLOW IN Anywhere", "443/tcp ALLOW IN Anywhere"];
     const lines = ["Status: active (SAMPLE)"];
     if (sub === "verbose") lines.push("Logging: on (low)", "Default: deny (incoming), allow (outgoing), disabled (routed)", "New profiles: skip");
