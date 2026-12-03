@@ -32,7 +32,7 @@ function createLab() {
 function output(result) {
   assert.ok(result && Array.isArray(result.lines), "command must return a lines array");
   assert.equal(typeof result.error, "boolean", "command must return an error flag");
-  return Array.from(result.lines, String).join("\\n");
+  return Array.from(result.lines, String).join("\n");
 }
 
 const lab = createLab();
