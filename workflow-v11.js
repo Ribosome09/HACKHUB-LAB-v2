@@ -256,15 +256,15 @@
     const expected = CANDIDATES[id].retest;
     const check = options["--check"] || expected;
     if (check !== expected) return fail([`${id}: 이 finding의 대응 점검은 '${expected}'입니다. --check ${expected}를 사용하세요.`]);
-    const result = { id, check, status: "passed", regression: flags.has("--regression"), timestamp: "2026-11-30T09:30:00+09:00" };
+    const result = { id, check, status: "fixture-passed", regression: flags.has("--regression"), timestamp: new Date().toISOString(), evidenceType: "synthetic-clean-fixture" };
     d.retests.set(id, result);
     finding.status = "remediated-in-training-fixture";
-    a.retestPassed = [...d.findings.keys()].every(key => d.retests.get(key)?.status === "passed");
+    a.retestPassed = [...d.findings.keys()].every(key => d.retests.get(key)?.status === "fixture-passed");
     return ok([
       `[RETEST] ${id}`,
       `Check: ${check} · regression=${result.regression ? "included" : "not requested"}`,
-      "Result: equivalent control is present in the clean training fixture",
-      "Status: PASS (synthetic fixture only)",
+      "Result: clean reference fixture contains the expected control; the changed target was not re-measured",
+      "Status: FIXTURE PASS - NOT A REAL REMEDIATION VERIFICATION",
       "[PASS] 같은 finding ID와 연결된 개선 계획을 기준으로 재점검했습니다. 실제 서비스에는 접근하지 않았습니다."
     ]);
   }
@@ -285,7 +285,7 @@
     for (const id of d.findings.keys()) {
       if (!d.evidence.has(id)) missing.push(`evidence-collect ${id}`);
       if (!d.remediation.has(id)) missing.push(`remediation-plan ${id}`);
-      if (d.retests.get(id)?.status !== "passed") missing.push(`retest ${id}`);
+      if (d.retests.get(id)?.status !== "fixture-passed") missing.push(`retest ${id}`);
     }
     if (missing.length) return fail(["최종 보고서를 생성할 수 없습니다. 다음 항목이 완료되지 않았습니다.", ...missing.map(item => ` - ${item}`), "assessment-status --verbose로 세부 진행 상태를 확인하세요."]);
 
@@ -298,7 +298,7 @@
       limitations: "All output is synthetic. No network traffic, HTTP/DNS requests, scans, credentials, exploit payloads, operating-system commands, or real file access were used."
     };
     a.reportGenerated = true;
-    if (format === "json") return ok([JSON.stringify(report, null, 2), "[PASS] JSON report created in browser session (SIMULATION)."]);
+    if (format === "json") return ok([JSON.stringify(report, null, 2)]);
     if (format === "markdown") {
       const lines = [
         "# HACKHUB LAB — Security Assessment Report", "", `- **Target:** ${report.target}`, `- **Authorization:** ${report.authorization}`, "",
