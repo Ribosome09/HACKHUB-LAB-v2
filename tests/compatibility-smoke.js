@@ -31,7 +31,7 @@ assert.ok(engine.includes("targets.flatMap(path =>") && engine.includes('["cat",
 assert.ok(app.includes('original === "-i" && i + 1 < args.length') && app.includes('^-i(?:[46])?(?:TCP|UDP)?'), "lsof compact and separated -i selectors must be parsed by the shared option parser");
 assert.ok(engine.includes('const selector = String(options["-i"]'), "lsof must filter using the parsed -i selector");
 assert.ok(engine.includes('row.proto !== "tcp" ? row :') && engine.includes("const tcpStateMode = tcpScan || selectedScan"), "Nmap mixed TCP/UDP state handling must stay protocol-specific");
-assert.ok(engine.includes('["is-active", "is-failed", "is-enabled"].includes(verb)'), "systemctl read-only state queries must be implemented");
+assert.ok(engine.includes('"is-active","is-failed","is-enabled"') && engine.includes("function runSystemctl"), "systemctl read-only state queries must be implemented");
 assert.ok(engine.includes('Available applications:') && engine.includes('action === "app"'), "ufw application profile listing and info must be implemented");
 assert.ok(engine.includes("totalMatches === 0 && !fileErrors"), "grep no-match must not return success");
 assert.ok(engine.includes("let selectedInterfaces = interfaces;") && engine.includes('selectors[0] !== "dev"'), "ip address/link dev selector must be validated and applied");
