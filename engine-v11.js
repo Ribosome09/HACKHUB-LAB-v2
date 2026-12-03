@@ -215,7 +215,7 @@
     }
     for (const key of ["--top-ports", "--max-os-tries", "--max-retries"]) {
       if (flags.has(key)) {
-        const err = validateNumeric(options[key], key, 1, key === "--top-ports" ? 1000 : 10);
+        const err = validateNumeric(options[key], key, 1, key === "--top-ports" ? 65535 : 10);
         if (err) return fail([`nmap: ${err}`]);
       }
     }
@@ -284,15 +284,311 @@
           const n = isNumber ? Number(spec) : servicePorts[spec.toLowerCase()];
           if (n < 0 || n > 65535) return fail([`nmap: port range error ${part} (0-65535)`]);
           protos.forEach(proto => wanted.add(`${proto}:${n}`));
-        } else if (/^\d+-\d+$/.test(spec)) {
+        } else if (/^\d*-\d*$/.test(spec) && spec.includes("-")) {
+          const [startText, endText] = spec.split("-");
+          const a = startText === "" ? 1 : Number(startText);
+          const b = endText === "" ? 65535 : Number(endText);
+          if (a < 0 || b > 65535 || a > b) return fail([`nmap: port range error ${part} (0-65535)`]);
+          protos.forEach(proto => NMAP_FIXTURE.forEach(row => { if (row.proto === proto && row.port >= a && row.port <= b) wanted.add(`${proto}:${row.port}`); }));
+        } else if (/[*?]/.test(spec) && /^[a-z*?][a-z0-9*?-]*$/i.test(spec)) {
+          const escaped = spec.toLowerCase().replace(/[.+^${}()|[\]\\]/g, "\\        } else if (/^\d+-\d+$/.test(spec)) {
           const [a, b] = spec.split("-").map(Number);
           if (a < 0 || b > 65535 || a > b) return fail([`nmap: port range error ${part} (0-65535)`]);
           protos.forEach(proto => NMAP_FIXTURE.forEach(row => { if (row.proto === proto && row.port >= a && row.port <= b) wanted.add(`${proto}:${row.port}`); }));
-        } else return fail([`nmap: 잘못된 포트 지정 '${part}'. 예: -p 80 또는 -p 22,80,443`]);
+        } else return fail([`nmap: 잘못된 포트 지정 '${part}'. 예: -p 80 또는 -p 22,80,443`]);").replace(/\*/g, ".*").replace(/\?/g, ".");
+          const matcher = new RegExp(`^${escaped}/*
+ * HACKHUB LAB v11 command engine
+ * Standards-informed, read-only synthetic fixtures only.
+ * No operating-system process, socket, DNS query, HTTP request or file write is executed.
+ */
+(function () {
+  "use strict";
+
+  const originalCore = runSimulatedCommandCore;
+  const originalParser = parseCommandOptions;
+  const ok = lines => ({ lines: Array.isArray(lines) ? lines : [String(lines)], error: false });
+  const fail = lines => ({ lines: Array.isArray(lines) ? lines : [String(lines)], error: true });
+  const has = (set, key) => set.has(key);
+  const val = (values, key, fallback = undefined) => values[key] === undefined ? fallback : values[key];
+  const VALID_HOSTS = new Set([LAB_HOST, "local", "localhost"]);
+  const DOC_DATE = new Date(Date.UTC(2026, 10, 30, 0, 30, 0)); // 2026-11-30 09:30 KST
+
+  function addOptions(command, definitions) {
+    const existing = OPTION_CATALOG[command] || [];
+    for (const definition of definitions) {
+      const key = definition.flags.join("|");
+      if (!existing.some(item => item.flags.join("|") === key || item.flags.some(flag => definition.flags.includes(flag)))) existing.push(definition);
+    }
+    OPTION_CATALOG[command] = existing;
+  }
+
+  // 추가 지원 범위만 등록한다. 목록은 해당 도구의 전체 옵션 목록을 뜻하지 않는다.
+  addOptions("ping", [
+    OPT("-I", "출발 인터페이스 또는 주소 지정(가상 표기)", "INTERFACE", ["eth0", "192.0.2.25"]),
+    OPT("-t", "IPv4 TTL 지정(가상 표기)", "TTL", ["32", "64", "128"]),
+    OPT("-p", "데이터 패딩 패턴 지정(내용은 전송하지 않음)", "PATTERN", ["ff", "00"]),
+    OPT("-Q", "QoS/TOS 값 지정(가상 표기)", "TOS", ["0", "0x10", "0x20"]),
+    OPT("-S", "소켓 송신 버퍼 크기 지정(가상 표기)", "BYTES", ["4096", "8192"]),
+    OPT("-A", "적응형 간격 프로필 표시"),
+    OPT("-B", "출발 주소 고정 동작 설명")
+  ]);
+  addOptions("traceroute", [
+    OPT("-f", "첫 TTL/홉 번호 지정", "HOP", ["1", "2", "5"]),
+    OPT("-z", "프로브 사이 대기 간격(초) 지정", "SECONDS", ["0.1", "0.5", "1"])
+  ]);
+  addOptions("grep", [
+    OPT("-e", "검색 패턴을 명시적으로 지정", "PATTERN", ["Failed password", "error", "warning"]),
+    OPT("-f", "가상 패턴 파일에서 검색 패턴 읽기", "FILE", ["/home/analyst/patterns.txt"]),
+    OPT("-x", "전체 줄이 패턴과 일치해야 선택"),
+    OPT("-q", "조용한 모드: 출력 없이 종료 상태만 판정"),
+    OPT("-m", "최대 일치 줄 수", "COUNT", ["1", "2", "5"]),
+    OPT("-s", "파일 접근 오류 메시지 억제")
+  ]);
+  addOptions("pwd", [OPT("-L", "논리 경로 표시(기본)") , OPT("-P", "물리 경로 표시(가상 파일시스템에는 심볼릭 링크 없음)")]);
+  addOptions("history", [
+    OPT("-c", "현재 브라우저 세션 명령 기록 삭제"), OPT("-d", "기록 번호 삭제", "OFFSET", ["1", "2", "3"]),
+    OPT("-a", "현재 세션에서 새 명령을 저장한 것으로 표시(실제 파일 기록 없음)"),
+    OPT("-n", "외부 기록 추가 읽기 요청(브라우저 파일 접근은 하지 않음)"),
+    OPT("-r", "기록 파일 읽기 요청(브라우저 파일 접근은 하지 않음)"),
+    OPT("-w", "기록 파일 쓰기 요청(브라우저 파일 접근은 하지 않음)"),
+    OPT("-p", "history expansion 예시 출력", "ARG", ["!!"]),
+    OPT("-s", "인수를 하나의 명령 기록 항목으로 추가", "ARG", ["review complete"])
+  ]);
+  addOptions("date", [
+    OPT("-d", "지정한 날짜/시간을 가상 시계로 해석", "STRING", ["yesterday", "tomorrow", "2026-11-29"]),
+    OPT("-f", "가상 날짜 파일의 각 줄을 날짜로 해석", "FILE", ["/home/analyst/dates.txt"]),
+    OPT("-I", "ISO 8601 날짜 형식으로 출력"), OPT("-R", "RFC 5322 날짜 형식으로 출력"),
+    OPT("-r", "가상 파일의 수정 시각 사용", "FILE", ["/var/log/auth.log"]),
+    OPT("-u", "UTC 시간대로 출력"), OPT("-s", "시스템 시각 설정 요청(읽기 전용 정책으로 실행 거부)", "STRING", ["2026-11-30 09:30:00"])
+  ]);
+  addOptions("uname", [OPT("-p", "프로세서 종류 표시(샘플)") , OPT("-i", "하드웨어 플랫폼 표시(샘플)")]);
+  addOptions("whois", [OPT("--verbose", "조회 단계 상세 설명"), OPT("--no-recursion", "등록기관에서 등록대행자로의 재귀 조회 생략")]);
+  addOptions("curl", [OPT("-d", "합성 요청 데이터 지정(전송하지 않음)", "DATA", ["q=training"])]);
+
+  // whois -I는 주요 필드 요약이 아니라 IANA referral 흐름을 뜻한다.
+  const whoisI = (OPTION_CATALOG.whois || []).find(item => item.flags.includes("-I"));
+  if (whoisI) whoisI.description = "IANA WHOIS에 먼저 조회한 뒤 권한 있는 서버 referral을 따르는 동작(가상 설명)";
+
+  // nslookup의 전통적인 -type=AAAA / -timeout=5 표기와 date의 +FORMAT 토큰을 보정한다.
+  parseCommandOptions = function (command, rawArgs) {
+    let args = [...rawArgs];
+    if (command === "nslookup") {
+      const expanded = [];
+      for (const item of args) {
+        const match = /^-(type|timeout|retry|port)=(.+)$/i.exec(item);
+        if (match) expanded.push(`-${match[1].toLowerCase()}`, match[2]);
+        else expanded.push(item);
+      }
+      args = expanded;
+    }
+    if (command === "date") {
+      const formats = args.filter(item => item.startsWith("+") && item.length > 1);
+      args = args.filter(item => !(item.startsWith("+") && item.length > 1));
+      const parsed = originalParser(command, args);
+      parsed.positionals.push(...formats);
+      return parsed;
+    }
+    return originalParser(command, args);
+  };
+
+  formatCommandHelp = function (command) {
+    const defs = OPTION_CATALOG[command] || [];
+    const usage = {
+      nmap: "nmap [SCAN TYPE] [OPTIONS] TARGET",
+      ip: "ip [OPTIONS] OBJECT { COMMAND | help }",
+      ss: "ss [OPTIONS] [FILTER]",
+      netstat: "netstat [OPTIONS]",
+      ping: "ping [OPTIONS] DESTINATION",
+      traceroute: "traceroute [OPTIONS] DESTINATION",
+      dig: "dig [@SERVER] NAME [TYPE] [QUERY OPTIONS]",
+      curl: "curl [OPTIONS] URL",
+      journalctl: "journalctl [OPTIONS]",
+      grep: "grep [OPTIONS] PATTERN FILE",
+      whois: "whois [OPTIONS] OBJECT",
+      ps: "ps [OPTIONS]",
+      lsof: "lsof [OPTIONS]",
+      systemctl: "systemctl [OPTIONS] COMMAND [UNIT]",
+      date: "date [OPTIONS] [+FORMAT]",
+      history: "history [OPTIONS]"
+    }[command] || `${command} [OPTIONS] [ARGUMENTS]`;
+    const lines = [
+      `${command.toUpperCase()} — HACKHUB LAB v11`,
+      `Usage: ${usage}`,
+      "지원 범위: 아래에 표시된 옵션만 구현되어 있습니다. 실제 프로그램의 전체 옵션 목록은 아닙니다.",
+      "환경: SYNTHETIC FIXTURE · NETWORK DISABLED · READ ONLY",
+      ""
+    ];
+    if (!defs.length) {
+      if (command === "fail2ban-client") {
+        lines.push("지원 하위 명령:", "  status [jail]   등록된 훈련 jail의 차단 통계 표시", "  ping            로컬 합성 서버 응답 확인", "  version         시뮬레이터 호환 버전 표시", "", "읽기 전용 제한: banip, unbanip, set, reload, start, stop 등의 상태 변경 하위 명령은 실행하지 않습니다.", "허용된 훈련 jail: sshd, nginx-auth", "[SIMULATION] 실제 Fail2Ban 서버나 방화벽은 조회·변경하지 않습니다.");
+        return lines;
+      }
+      lines.push("이름이 HACKHUB 전용이거나 개별 옵션 사전이 아직 없습니다.", "help를 입력해 현재 학습 경로의 명령을 확인하세요.");
+      return lines;
+    }
+    const width = Math.max(...defs.map(item => item.flags.join(", ").length), 12);
+    for (const item of defs) lines.push(`  ${item.flags.join(", ").padEnd(width)}${item.value ? (item.optionalValue ? ` [=${item.value}]` : ` <${item.value}>`) : ""}  ${item.description}`);
+    const notes = {
+      nmap: ["-O는 OS 탐지, -sV는 서비스/버전 탐지입니다.", "-A는 OS·버전·기본 스크립트·traceroute를 묶으며 -p-를 의미하지 않습니다.", "-sn은 포트 스캔 없이 호스트 검색, -Pn은 호스트 검색 생략입니다."],
+      ip: ["a/addr/address는 address 객체 별칭이며 -a/--all은 별도의 전역 옵션입니다.", "-c[=always|auto|never]는 색상 출력이며 JSON(-j)에서는 무시됩니다.", "-p/--pretty는 -j/--json 출력에 들여쓰기를 적용합니다.", "-br/--brief는 addr/link/neigh 일부 show 명령에서 지원됩니다."],
+      ss: ["옵션 없는 ss는 listening이 아닌 열린 소켓 위주로 표시합니다.", "-l은 listening만, -a는 listening과 non-listening 모두 표시합니다."],
+      curl: ["-I는 실제 HEAD 동작이며 응답 본문을 받지 않습니다.", "-X HEAD는 메서드 문자열만 바꾸므로 -I와 동일하지 않습니다.", "curl은 헤더 누락을 자동으로 'MISSING'이라고 분석하지 않습니다."],
+      journalctl: ["-p warning은 warning 및 더 높은 우선순위(emerg~warning)를 포함합니다.", "-p FROM..TO는 두 경계를 포함하는 우선순위 범위입니다."],
+      grep: ["-c는 일치한 줄 수입니다. 일치 문자열의 총 개수가 아닙니다.", "-F는 고정 문자열, -E는 확장 정규식, 기본은 기본 정규식(BRE)입니다."],
+      whois: ["Debian whois의 -I는 IANA referral 조회를 뜻합니다. 요약 출력이 아닙니다."],
+      ping: ["-c가 없으면 일반 ping은 중단 전까지 계속됩니다. 이 시뮬레이터는 제한된 응답 미리보기만 표시합니다."]
+    }[command] || [];
+    if (notes.length) lines.push("", "[SEMANTICS]");
+    notes.forEach(note => lines.push(`  • ${note}`));
+    lines.push("", "이 출력은 로컬 합성 데이터의 규칙을 재현합니다. 실제 운영체제/프로그램을 실행하지 않습니다.");
+    return lines;
+  };
+
+  function parsedCommand(command, rawArgs) {
+    const parsed = parseCommandOptions(command, rawArgs);
+    if (parsed.errors.length) return { error: parsed.errors };
+    const options = parsed.values || {};
+    const flags = new Set((parsed.options || []).map(item => item.flag));
+    return { parsed, options, flags, args: parsed.positionals || [] };
+  }
+  function validateNumeric(value, label, min, max, allowFloat = false) {
+    const n = allowFloat ? Number.parseFloat(value) : Number(value);
+    if (!Number.isFinite(n) || (!allowFloat && !Number.isInteger(n)) || n < min || n > max) return `${label} 값은 ${min}~${max}${allowFloat ? "(실수 가능)" : "(정수)"} 범위여야 합니다.`;
+    return null;
+  }
+  function onlyTarget(args, command, required = true) {
+    const targets = args.filter(item => !item.startsWith("+") && item !== "--");
+    if (!targets.length && !required) return { target: LAB_HOST };
+    if (targets.length !== 1) return { error: `${command}: 대상 인수는 정확히 하나가 필요합니다. 사용법: help ${command}` };
+    if (!VALID_HOSTS.has(targets[0])) return { error: `${command}: 허용되지 않은 대상 '${targets[0]}'. 이 시뮬레이터는 ${LAB_HOST} fixture만 지원합니다.` };
+    return { target: targets[0] === "local" || targets[0] === "localhost" ? LAB_HOST : targets[0] };
+  }
+  function linesResult(rows, opts = {}) {
+    return { lines: rows, error: Boolean(opts.error) };
+  }
+  function humanBytes(bytes, base = 1024) {
+    if (bytes < base) return `${bytes}B`;
+    const units = base === 1000 ? ["B", "kB", "MB", "GB", "TB"] : ["B", "KiB", "MiB", "GiB", "TiB"];
+    let value = bytes, index = 0;
+    while (value >= base && index < units.length - 1) { value /= base; index++; }
+    return `${value.toFixed(value >= 10 ? 0 : 1)}${units[index]}`;
+  }
+
+  const NMAP_FIXTURE = [
+    { port: 22, proto: "tcp", state: "open", service: "ssh", version: "OpenSSH 9.2 (sample)", reason: "syn-ack", rstWindow: 4096, rank: 1 },
+    { port: 80, proto: "tcp", state: "open", service: "http", version: "nginx 1.24 (sample)", reason: "syn-ack", rstWindow: 2048, rank: 2 },
+    { port: 443, proto: "tcp", state: "open", service: "https", version: "nginx 1.24 (sample)", reason: "syn-ack", rstWindow: 1024, rank: 3 },
+    { port: 3306, proto: "tcp", state: "filtered", service: "mysql", version: "", reason: "no-response", rstWindow: null, rank: 4 },
+    { port: 8080, proto: "tcp", state: "closed", service: "http-proxy", version: "", reason: "reset", rstWindow: 0, rank: 5 },
+    { port: 25, proto: "tcp", state: "closed", service: "smtp", version: "", reason: "reset", rstWindow: 0, rank: 6 },
+    { port: 53, proto: "udp", state: "open|filtered", service: "domain", version: "", reason: "no-response", rank: 1 }
+  ];
+
+  function runNmap(rawArgs, white) {
+    const p = parsedCommand("nmap", rawArgs);
+    if (p.error) return fail([...p.error, "도움말: help nmap"]);
+    const { args, flags, options } = p;
+    if (flags.has("-V")) return ok(["Nmap version 7.99 (HACKHUB LAB compatibility profile)"]);
+    if (flags.has("-n") && flags.has("-R")) return fail(["nmap: -n(이름 해석 비활성화)과 -R(이름 해석 강제)은 함께 사용할 수 없습니다."]);
+    if (flags.has("-4") && flags.has("-6")) return fail(["nmap: -4와 -6은 동시에 선택할 수 없습니다."]);
+    const scanModes = ["-sS", "-sT", "-sU", "-sA", "-sW", "-sM", "-sN", "-sF", "-sX", "-sO"].filter(flag => flags.has(flag));
+    const tcpModes = scanModes.filter(flag => flag !== "-sU");
+    if (tcpModes.length > 1 || (scanModes.includes("-sO") && scanModes.length > 1)) return fail([`nmap: incompatible scan combination: ${scanModes.join(", ")}`]);
+    if (flags.has("-sL") && flags.has("-sn")) return fail(["nmap: -sL과 -sn은 서로 다른 호스트 검색 모드이므로 동시에 지정하지 마세요."]);
+    if (flags.has("-sn") && flags.has("-Pn")) return fail(["nmap: -sn(호스트 검색만)과 -Pn(호스트 검색 생략)은 함께 사용하지 마세요."]);
+    if (flags.has("-p") && flags.has("-p-")) return fail(["nmap: -p PORTS와 -p-는 동시에 사용할 수 없습니다."]);
+    if (flags.has("-p") && (flags.has("-F") || flags.has("--top-ports"))) return fail(["nmap: 이 학습 엔진에서는 -p, -F, --top-ports 중 하나의 포트 선택 방식을 사용하세요."]);
+    if (flags.has("-F") && flags.has("--top-ports")) return fail(["nmap: -F와 --top-ports는 동시에 선택할 수 없습니다."]);
+    if (flags.has("-A") && (flags.has("-sC") || flags.has("-sV") || flags.has("-O"))) {
+      // -A는 해당 기능을 이미 포함하므로 중복 옵션은 허용하되 중복 출력하지 않는다.
+    }
+    if (flags.has("--version-light") && flags.has("--version-all")) return fail(["nmap: --version-light와 --version-all은 함께 사용할 수 없습니다."]);
+    if (flags.has("--version-intensity")) {
+      const err = validateNumeric(options["--version-intensity"], "--version-intensity", 0, 9);
+      if (err) return fail([`nmap: ${err}`]);
+    }
+    if (flags.has("-T")) {
+      const err = validateNumeric(options["-T"], "-T", 0, 5);
+      if (err) return fail([`nmap: ${err}`]);
+    }
+    for (const key of ["--top-ports", "--max-os-tries", "--max-retries"]) {
+      if (flags.has(key)) {
+        const err = validateNumeric(options[key], key, 1, key === "--top-ports" ? 65535 : 10);
+        if (err) return fail([`nmap: ${err}`]);
+      }
+    }
+    for (const key of ["--min-rate", "--max-rate"]) {
+      if (flags.has(key)) { const err = validateNumeric(options[key], key, 1, 1000000); if (err) return fail([`nmap: ${err}`]); }
+    }
+    for (const key of ["--host-timeout", "--scan-delay", "--max-scan-delay", "--stats-every"]) {
+      if (flags.has(key) && !/^\d+(?:ms|s|m|h)$/.test(String(options[key]))) return fail([`nmap: ${key} 값은 10ms, 5s, 1m처럼 지정해야 합니다.`]);
+    }
+    if (flags.has("--min-rate") && flags.has("--max-rate") && Number(options["--min-rate"]) > Number(options["--max-rate"])) return fail(["nmap: --min-rate는 --max-rate보다 클 수 없습니다."]);
+    const targetInfo = onlyTarget(args, "nmap", true);
+    if (targetInfo.error) return fail([targetInfo.error, "예시: nmap -sV -p 22,80,443 training-target.local"]);
+    const target = targetInfo.target;
+    if (white && !state.assessment.scopeApproved) return fail(["화이트햇 절차: 먼저 scope-check --target training-target.local --approval approved를 완료하세요."]);
+
+    if (flags.has("-sL")) return ok([
+      "Starting Nmap list scan (HACKHUB SIMULATION)",
+      `Nmap target list: ${target} (${flags.has("-6") ? "2001:db8::10" : LAB_IP})`,
+      "Host status: not determined by list scan",
+      "Port scan: not performed by -sL",
+      "Name resolution: disabled by -n (if selected); otherwise not performed in this browser fixture",
+      "[SIMULATION] Target enumeration only. No packet or DNS request was sent."
+    ]);
+    if (flags.has("-sn")) return ok([
+      "Starting Nmap host discovery (HACKHUB SIMULATION)",
+      `Nmap report for ${target} (${flags.has("-6") ? "2001:db8::10" : LAB_IP})`,
+      "Host status: up (synthetic discovery fixture)",
+      "Port scan: disabled by -sn",
+      "[SIMULATION] No port table is generated and no packets were sent."
+    ]);
+
+    const selectedScan = scanModes[0] || "default";
+    if (selectedScan === "-sO") {
+      const allProtocols = [{ number: 1, name: "icmp", state: "supported" }, { number: 6, name: "tcp", state: "supported" }, { number: 17, name: "udp", state: "supported" }, { number: 47, name: "gre", state: "not-observed" }];
+      const requested = String(options["-p"] || "1,6,17,47").split(",");
+      const wanted = new Set();
+      for (const item of requested) {
+        const range = /^(\d+)-(\d+)$/.exec(item);
+        if (range) { const lo = Number(range[1]), hi = Number(range[2]); if (lo < 0 || hi > 255 || lo > hi) return fail(["nmap -sO: protocol range must be 0-255"]); for (let n = lo; n <= hi; n++) wanted.add(n); }
+        else if (/^\d+$/.test(item) && Number(item) <= 255) wanted.add(Number(item));
+        else return fail(["nmap -sO: use protocol numbers 0-255 with -p"]);
+      }
+      const protocols = allProtocols.filter(row => wanted.has(row.number));
+      const lines = ["Starting Nmap IP protocol scan (HACKHUB SIMULATION)", `Nmap report for ${target}`, "PROTO  STATE          NAME", ...protocols.map(row => `${String(row.number).padEnd(6)} ${row.state.padEnd(14)} ${row.name}`), "[SIMULATION] IP protocol records only; no TCP/UDP port table and no packets sent."];
+      return ok(lines);
+    }
+
+    const udpMode = selectedScan === "-sU";
+    const mixedTcpUdp = scanModes.includes("-sU") && scanModes.some(mode => mode !== "-sU");
+    const selectedProtocols = mixedTcpUdp ? new Set(["tcp", "udp"]) : new Set([udpMode ? "udp" : "tcp"]);
+    const portSpec = flags.has("-p-") ? "1-65535" : options["-p"] || null;
+    let chosen;
+    if (portSpec) {
+      const wanted = new Set();
+      let currentProto = udpMode ? "udp" : "tcp";
+      let hasProtocolQualifier = false;
+      for (const rawPart of String(portSpec).split(",")) {
+        const part = rawPart.trim();
+        const prefix = /^(T|U):/i.exec(part);
+        if (prefix) { currentProto = prefix[1].toUpperCase() === "U" ? "udp" : "tcp"; hasProtocolQualifier = true; }
+        const protos = prefix || hasProtocolQualifier ? [currentProto] : mixedTcpUdp ? ["tcp", "udp"] : [currentProto];
+        const spec = prefix ? part.slice(prefix[0].length) : part;
+        const servicePorts = { ftp: 21, ssh: 22, telnet: 23, smtp: 25, domain: 53, dns: 53, http: 80, pop3: 110, imap: 143, https: 443, mysql: 3306 };
+        const isNumber = /^\d+$/.test(spec);
+        if (isNumber || Object.prototype.hasOwnProperty.call(servicePorts, spec.toLowerCase())) {
+          const n = isNumber ? Number(spec) : servicePorts[spec.toLowerCase()];
+          if (n < 0 || n > 65535) return fail([`nmap: port range error ${part} (0-65535)`]);
+          protos.forEach(proto => wanted.add(`${proto}:${n}`));
+, "i");
+          protos.forEach(proto => NMAP_FIXTURE.forEach(row => { if (row.proto === proto && matcher.test(row.service)) wanted.add(`${proto}:${row.port}`); }));
+        } else return fail([`nmap: 잘못된 포트 지정 '${part}'. 예: -p 80, -p 1-1024, -p http*`]);
       }
       chosen = NMAP_FIXTURE.filter(row => wanted.has(`${row.proto}:${row.port}`));
     } else if (flags.has("-F")) {
-      chosen = NMAP_FIXTURE.filter(row => row.rank <= 3 && selectedProtocols.has(row.proto));
+      chosen = NMAP_FIXTURE.filter(row => row.rank <= 100 && selectedProtocols.has(row.proto));
     } else if (flags.has("--top-ports")) {
       const count = Number(options["--top-ports"]);
       chosen = NMAP_FIXTURE.filter(row => selectedProtocols.has(row.proto) && row.rank <= count);
@@ -311,10 +607,629 @@
           const n = Number(spec); if (n < 1 || n > 65535) return fail([`nmap: 제외 포트 '${item}'는 1~65535 범위여야 합니다.`]);
           excluded.add(`${proto}:${n}`);
         }
-        else if (/^\d+-\d+$/.test(spec)) {
+        else if (/^\d*-\d*$/.test(spec) && spec.includes("-")) {
+          const [startText, endText] = spec.split("-");
+          const a = startText === "" ? 1 : Number(startText);
+          const b = endText === "" ? 65535 : Number(endText);
+          if (a < 1 || b > 65535 || a > b) return fail([`nmap: 잘못된 제외 포트 범위 '${item}'`]);
+          NMAP_FIXTURE.forEach(row => { if (row.proto === proto && row.port >= a && row.port <= b) excluded.add(`${proto}:${row.port}`); });
+        } else if (/[*?]/.test(spec) && /^[a-z*?][a-z0-9*?-]*$/i.test(spec)) {
+          const escaped = spec.toLowerCase().replace(/[.+^${}()|[\]\\]/g, "\\        else if (/^\d+-\d+$/.test(spec)) {
           const [a, b] = spec.split("-").map(Number);
           if (a < 1 || b > 65535 || a > b) return fail([`nmap: 잘못된 제외 포트 범위 '${item}'`]);
           NMAP_FIXTURE.forEach(row => { if (row.proto === proto && row.port >= a && row.port <= b) excluded.add(`${proto}:${row.port}`); });
+        } else return fail([`nmap: 잘못된 제외 포트 '${item}'`]);").replace(/\*/g, ".*").replace(/\?/g, ".");
+          const matcher = new RegExp(`^${escaped}/*
+ * HACKHUB LAB v11 command engine
+ * Standards-informed, read-only synthetic fixtures only.
+ * No operating-system process, socket, DNS query, HTTP request or file write is executed.
+ */
+(function () {
+  "use strict";
+
+  const originalCore = runSimulatedCommandCore;
+  const originalParser = parseCommandOptions;
+  const ok = lines => ({ lines: Array.isArray(lines) ? lines : [String(lines)], error: false });
+  const fail = lines => ({ lines: Array.isArray(lines) ? lines : [String(lines)], error: true });
+  const has = (set, key) => set.has(key);
+  const val = (values, key, fallback = undefined) => values[key] === undefined ? fallback : values[key];
+  const VALID_HOSTS = new Set([LAB_HOST, "local", "localhost"]);
+  const DOC_DATE = new Date(Date.UTC(2026, 10, 30, 0, 30, 0)); // 2026-11-30 09:30 KST
+
+  function addOptions(command, definitions) {
+    const existing = OPTION_CATALOG[command] || [];
+    for (const definition of definitions) {
+      const key = definition.flags.join("|");
+      if (!existing.some(item => item.flags.join("|") === key || item.flags.some(flag => definition.flags.includes(flag)))) existing.push(definition);
+    }
+    OPTION_CATALOG[command] = existing;
+  }
+
+  // 추가 지원 범위만 등록한다. 목록은 해당 도구의 전체 옵션 목록을 뜻하지 않는다.
+  addOptions("ping", [
+    OPT("-I", "출발 인터페이스 또는 주소 지정(가상 표기)", "INTERFACE", ["eth0", "192.0.2.25"]),
+    OPT("-t", "IPv4 TTL 지정(가상 표기)", "TTL", ["32", "64", "128"]),
+    OPT("-p", "데이터 패딩 패턴 지정(내용은 전송하지 않음)", "PATTERN", ["ff", "00"]),
+    OPT("-Q", "QoS/TOS 값 지정(가상 표기)", "TOS", ["0", "0x10", "0x20"]),
+    OPT("-S", "소켓 송신 버퍼 크기 지정(가상 표기)", "BYTES", ["4096", "8192"]),
+    OPT("-A", "적응형 간격 프로필 표시"),
+    OPT("-B", "출발 주소 고정 동작 설명")
+  ]);
+  addOptions("traceroute", [
+    OPT("-f", "첫 TTL/홉 번호 지정", "HOP", ["1", "2", "5"]),
+    OPT("-z", "프로브 사이 대기 간격(초) 지정", "SECONDS", ["0.1", "0.5", "1"])
+  ]);
+  addOptions("grep", [
+    OPT("-e", "검색 패턴을 명시적으로 지정", "PATTERN", ["Failed password", "error", "warning"]),
+    OPT("-f", "가상 패턴 파일에서 검색 패턴 읽기", "FILE", ["/home/analyst/patterns.txt"]),
+    OPT("-x", "전체 줄이 패턴과 일치해야 선택"),
+    OPT("-q", "조용한 모드: 출력 없이 종료 상태만 판정"),
+    OPT("-m", "최대 일치 줄 수", "COUNT", ["1", "2", "5"]),
+    OPT("-s", "파일 접근 오류 메시지 억제")
+  ]);
+  addOptions("pwd", [OPT("-L", "논리 경로 표시(기본)") , OPT("-P", "물리 경로 표시(가상 파일시스템에는 심볼릭 링크 없음)")]);
+  addOptions("history", [
+    OPT("-c", "현재 브라우저 세션 명령 기록 삭제"), OPT("-d", "기록 번호 삭제", "OFFSET", ["1", "2", "3"]),
+    OPT("-a", "현재 세션에서 새 명령을 저장한 것으로 표시(실제 파일 기록 없음)"),
+    OPT("-n", "외부 기록 추가 읽기 요청(브라우저 파일 접근은 하지 않음)"),
+    OPT("-r", "기록 파일 읽기 요청(브라우저 파일 접근은 하지 않음)"),
+    OPT("-w", "기록 파일 쓰기 요청(브라우저 파일 접근은 하지 않음)"),
+    OPT("-p", "history expansion 예시 출력", "ARG", ["!!"]),
+    OPT("-s", "인수를 하나의 명령 기록 항목으로 추가", "ARG", ["review complete"])
+  ]);
+  addOptions("date", [
+    OPT("-d", "지정한 날짜/시간을 가상 시계로 해석", "STRING", ["yesterday", "tomorrow", "2026-11-29"]),
+    OPT("-f", "가상 날짜 파일의 각 줄을 날짜로 해석", "FILE", ["/home/analyst/dates.txt"]),
+    OPT("-I", "ISO 8601 날짜 형식으로 출력"), OPT("-R", "RFC 5322 날짜 형식으로 출력"),
+    OPT("-r", "가상 파일의 수정 시각 사용", "FILE", ["/var/log/auth.log"]),
+    OPT("-u", "UTC 시간대로 출력"), OPT("-s", "시스템 시각 설정 요청(읽기 전용 정책으로 실행 거부)", "STRING", ["2026-11-30 09:30:00"])
+  ]);
+  addOptions("uname", [OPT("-p", "프로세서 종류 표시(샘플)") , OPT("-i", "하드웨어 플랫폼 표시(샘플)")]);
+  addOptions("whois", [OPT("--verbose", "조회 단계 상세 설명"), OPT("--no-recursion", "등록기관에서 등록대행자로의 재귀 조회 생략")]);
+  addOptions("curl", [OPT("-d", "합성 요청 데이터 지정(전송하지 않음)", "DATA", ["q=training"])]);
+
+  // whois -I는 주요 필드 요약이 아니라 IANA referral 흐름을 뜻한다.
+  const whoisI = (OPTION_CATALOG.whois || []).find(item => item.flags.includes("-I"));
+  if (whoisI) whoisI.description = "IANA WHOIS에 먼저 조회한 뒤 권한 있는 서버 referral을 따르는 동작(가상 설명)";
+
+  // nslookup의 전통적인 -type=AAAA / -timeout=5 표기와 date의 +FORMAT 토큰을 보정한다.
+  parseCommandOptions = function (command, rawArgs) {
+    let args = [...rawArgs];
+    if (command === "nslookup") {
+      const expanded = [];
+      for (const item of args) {
+        const match = /^-(type|timeout|retry|port)=(.+)$/i.exec(item);
+        if (match) expanded.push(`-${match[1].toLowerCase()}`, match[2]);
+        else expanded.push(item);
+      }
+      args = expanded;
+    }
+    if (command === "date") {
+      const formats = args.filter(item => item.startsWith("+") && item.length > 1);
+      args = args.filter(item => !(item.startsWith("+") && item.length > 1));
+      const parsed = originalParser(command, args);
+      parsed.positionals.push(...formats);
+      return parsed;
+    }
+    return originalParser(command, args);
+  };
+
+  formatCommandHelp = function (command) {
+    const defs = OPTION_CATALOG[command] || [];
+    const usage = {
+      nmap: "nmap [SCAN TYPE] [OPTIONS] TARGET",
+      ip: "ip [OPTIONS] OBJECT { COMMAND | help }",
+      ss: "ss [OPTIONS] [FILTER]",
+      netstat: "netstat [OPTIONS]",
+      ping: "ping [OPTIONS] DESTINATION",
+      traceroute: "traceroute [OPTIONS] DESTINATION",
+      dig: "dig [@SERVER] NAME [TYPE] [QUERY OPTIONS]",
+      curl: "curl [OPTIONS] URL",
+      journalctl: "journalctl [OPTIONS]",
+      grep: "grep [OPTIONS] PATTERN FILE",
+      whois: "whois [OPTIONS] OBJECT",
+      ps: "ps [OPTIONS]",
+      lsof: "lsof [OPTIONS]",
+      systemctl: "systemctl [OPTIONS] COMMAND [UNIT]",
+      date: "date [OPTIONS] [+FORMAT]",
+      history: "history [OPTIONS]"
+    }[command] || `${command} [OPTIONS] [ARGUMENTS]`;
+    const lines = [
+      `${command.toUpperCase()} — HACKHUB LAB v11`,
+      `Usage: ${usage}`,
+      "지원 범위: 아래에 표시된 옵션만 구현되어 있습니다. 실제 프로그램의 전체 옵션 목록은 아닙니다.",
+      "환경: SYNTHETIC FIXTURE · NETWORK DISABLED · READ ONLY",
+      ""
+    ];
+    if (!defs.length) {
+      if (command === "fail2ban-client") {
+        lines.push("지원 하위 명령:", "  status [jail]   등록된 훈련 jail의 차단 통계 표시", "  ping            로컬 합성 서버 응답 확인", "  version         시뮬레이터 호환 버전 표시", "", "읽기 전용 제한: banip, unbanip, set, reload, start, stop 등의 상태 변경 하위 명령은 실행하지 않습니다.", "허용된 훈련 jail: sshd, nginx-auth", "[SIMULATION] 실제 Fail2Ban 서버나 방화벽은 조회·변경하지 않습니다.");
+        return lines;
+      }
+      lines.push("이름이 HACKHUB 전용이거나 개별 옵션 사전이 아직 없습니다.", "help를 입력해 현재 학습 경로의 명령을 확인하세요.");
+      return lines;
+    }
+    const width = Math.max(...defs.map(item => item.flags.join(", ").length), 12);
+    for (const item of defs) lines.push(`  ${item.flags.join(", ").padEnd(width)}${item.value ? (item.optionalValue ? ` [=${item.value}]` : ` <${item.value}>`) : ""}  ${item.description}`);
+    const notes = {
+      nmap: ["-O는 OS 탐지, -sV는 서비스/버전 탐지입니다.", "-A는 OS·버전·기본 스크립트·traceroute를 묶으며 -p-를 의미하지 않습니다.", "-sn은 포트 스캔 없이 호스트 검색, -Pn은 호스트 검색 생략입니다."],
+      ip: ["a/addr/address는 address 객체 별칭이며 -a/--all은 별도의 전역 옵션입니다.", "-c[=always|auto|never]는 색상 출력이며 JSON(-j)에서는 무시됩니다.", "-p/--pretty는 -j/--json 출력에 들여쓰기를 적용합니다.", "-br/--brief는 addr/link/neigh 일부 show 명령에서 지원됩니다."],
+      ss: ["옵션 없는 ss는 listening이 아닌 열린 소켓 위주로 표시합니다.", "-l은 listening만, -a는 listening과 non-listening 모두 표시합니다."],
+      curl: ["-I는 실제 HEAD 동작이며 응답 본문을 받지 않습니다.", "-X HEAD는 메서드 문자열만 바꾸므로 -I와 동일하지 않습니다.", "curl은 헤더 누락을 자동으로 'MISSING'이라고 분석하지 않습니다."],
+      journalctl: ["-p warning은 warning 및 더 높은 우선순위(emerg~warning)를 포함합니다.", "-p FROM..TO는 두 경계를 포함하는 우선순위 범위입니다."],
+      grep: ["-c는 일치한 줄 수입니다. 일치 문자열의 총 개수가 아닙니다.", "-F는 고정 문자열, -E는 확장 정규식, 기본은 기본 정규식(BRE)입니다."],
+      whois: ["Debian whois의 -I는 IANA referral 조회를 뜻합니다. 요약 출력이 아닙니다."],
+      ping: ["-c가 없으면 일반 ping은 중단 전까지 계속됩니다. 이 시뮬레이터는 제한된 응답 미리보기만 표시합니다."]
+    }[command] || [];
+    if (notes.length) lines.push("", "[SEMANTICS]");
+    notes.forEach(note => lines.push(`  • ${note}`));
+    lines.push("", "이 출력은 로컬 합성 데이터의 규칙을 재현합니다. 실제 운영체제/프로그램을 실행하지 않습니다.");
+    return lines;
+  };
+
+  function parsedCommand(command, rawArgs) {
+    const parsed = parseCommandOptions(command, rawArgs);
+    if (parsed.errors.length) return { error: parsed.errors };
+    const options = parsed.values || {};
+    const flags = new Set((parsed.options || []).map(item => item.flag));
+    return { parsed, options, flags, args: parsed.positionals || [] };
+  }
+  function validateNumeric(value, label, min, max, allowFloat = false) {
+    const n = allowFloat ? Number.parseFloat(value) : Number(value);
+    if (!Number.isFinite(n) || (!allowFloat && !Number.isInteger(n)) || n < min || n > max) return `${label} 값은 ${min}~${max}${allowFloat ? "(실수 가능)" : "(정수)"} 범위여야 합니다.`;
+    return null;
+  }
+  function onlyTarget(args, command, required = true) {
+    const targets = args.filter(item => !item.startsWith("+") && item !== "--");
+    if (!targets.length && !required) return { target: LAB_HOST };
+    if (targets.length !== 1) return { error: `${command}: 대상 인수는 정확히 하나가 필요합니다. 사용법: help ${command}` };
+    if (!VALID_HOSTS.has(targets[0])) return { error: `${command}: 허용되지 않은 대상 '${targets[0]}'. 이 시뮬레이터는 ${LAB_HOST} fixture만 지원합니다.` };
+    return { target: targets[0] === "local" || targets[0] === "localhost" ? LAB_HOST : targets[0] };
+  }
+  function linesResult(rows, opts = {}) {
+    return { lines: rows, error: Boolean(opts.error) };
+  }
+  function humanBytes(bytes, base = 1024) {
+    if (bytes < base) return `${bytes}B`;
+    const units = base === 1000 ? ["B", "kB", "MB", "GB", "TB"] : ["B", "KiB", "MiB", "GiB", "TiB"];
+    let value = bytes, index = 0;
+    while (value >= base && index < units.length - 1) { value /= base; index++; }
+    return `${value.toFixed(value >= 10 ? 0 : 1)}${units[index]}`;
+  }
+
+  const NMAP_FIXTURE = [
+    { port: 22, proto: "tcp", state: "open", service: "ssh", version: "OpenSSH 9.2 (sample)", reason: "syn-ack", rstWindow: 4096, rank: 1 },
+    { port: 80, proto: "tcp", state: "open", service: "http", version: "nginx 1.24 (sample)", reason: "syn-ack", rstWindow: 2048, rank: 2 },
+    { port: 443, proto: "tcp", state: "open", service: "https", version: "nginx 1.24 (sample)", reason: "syn-ack", rstWindow: 1024, rank: 3 },
+    { port: 3306, proto: "tcp", state: "filtered", service: "mysql", version: "", reason: "no-response", rstWindow: null, rank: 4 },
+    { port: 8080, proto: "tcp", state: "closed", service: "http-proxy", version: "", reason: "reset", rstWindow: 0, rank: 5 },
+    { port: 25, proto: "tcp", state: "closed", service: "smtp", version: "", reason: "reset", rstWindow: 0, rank: 6 },
+    { port: 53, proto: "udp", state: "open|filtered", service: "domain", version: "", reason: "no-response", rank: 1 }
+  ];
+
+  function runNmap(rawArgs, white) {
+    const p = parsedCommand("nmap", rawArgs);
+    if (p.error) return fail([...p.error, "도움말: help nmap"]);
+    const { args, flags, options } = p;
+    if (flags.has("-V")) return ok(["Nmap version 7.99 (HACKHUB LAB compatibility profile)"]);
+    if (flags.has("-n") && flags.has("-R")) return fail(["nmap: -n(이름 해석 비활성화)과 -R(이름 해석 강제)은 함께 사용할 수 없습니다."]);
+    if (flags.has("-4") && flags.has("-6")) return fail(["nmap: -4와 -6은 동시에 선택할 수 없습니다."]);
+    const scanModes = ["-sS", "-sT", "-sU", "-sA", "-sW", "-sM", "-sN", "-sF", "-sX", "-sO"].filter(flag => flags.has(flag));
+    const tcpModes = scanModes.filter(flag => flag !== "-sU");
+    if (tcpModes.length > 1 || (scanModes.includes("-sO") && scanModes.length > 1)) return fail([`nmap: incompatible scan combination: ${scanModes.join(", ")}`]);
+    if (flags.has("-sL") && flags.has("-sn")) return fail(["nmap: -sL과 -sn은 서로 다른 호스트 검색 모드이므로 동시에 지정하지 마세요."]);
+    if (flags.has("-sn") && flags.has("-Pn")) return fail(["nmap: -sn(호스트 검색만)과 -Pn(호스트 검색 생략)은 함께 사용하지 마세요."]);
+    if (flags.has("-p") && flags.has("-p-")) return fail(["nmap: -p PORTS와 -p-는 동시에 사용할 수 없습니다."]);
+    if (flags.has("-p") && (flags.has("-F") || flags.has("--top-ports"))) return fail(["nmap: 이 학습 엔진에서는 -p, -F, --top-ports 중 하나의 포트 선택 방식을 사용하세요."]);
+    if (flags.has("-F") && flags.has("--top-ports")) return fail(["nmap: -F와 --top-ports는 동시에 선택할 수 없습니다."]);
+    if (flags.has("-A") && (flags.has("-sC") || flags.has("-sV") || flags.has("-O"))) {
+      // -A는 해당 기능을 이미 포함하므로 중복 옵션은 허용하되 중복 출력하지 않는다.
+    }
+    if (flags.has("--version-light") && flags.has("--version-all")) return fail(["nmap: --version-light와 --version-all은 함께 사용할 수 없습니다."]);
+    if (flags.has("--version-intensity")) {
+      const err = validateNumeric(options["--version-intensity"], "--version-intensity", 0, 9);
+      if (err) return fail([`nmap: ${err}`]);
+    }
+    if (flags.has("-T")) {
+      const err = validateNumeric(options["-T"], "-T", 0, 5);
+      if (err) return fail([`nmap: ${err}`]);
+    }
+    for (const key of ["--top-ports", "--max-os-tries", "--max-retries"]) {
+      if (flags.has(key)) {
+        const err = validateNumeric(options[key], key, 1, key === "--top-ports" ? 65535 : 10);
+        if (err) return fail([`nmap: ${err}`]);
+      }
+    }
+    for (const key of ["--min-rate", "--max-rate"]) {
+      if (flags.has(key)) { const err = validateNumeric(options[key], key, 1, 1000000); if (err) return fail([`nmap: ${err}`]); }
+    }
+    for (const key of ["--host-timeout", "--scan-delay", "--max-scan-delay", "--stats-every"]) {
+      if (flags.has(key) && !/^\d+(?:ms|s|m|h)$/.test(String(options[key]))) return fail([`nmap: ${key} 값은 10ms, 5s, 1m처럼 지정해야 합니다.`]);
+    }
+    if (flags.has("--min-rate") && flags.has("--max-rate") && Number(options["--min-rate"]) > Number(options["--max-rate"])) return fail(["nmap: --min-rate는 --max-rate보다 클 수 없습니다."]);
+    const targetInfo = onlyTarget(args, "nmap", true);
+    if (targetInfo.error) return fail([targetInfo.error, "예시: nmap -sV -p 22,80,443 training-target.local"]);
+    const target = targetInfo.target;
+    if (white && !state.assessment.scopeApproved) return fail(["화이트햇 절차: 먼저 scope-check --target training-target.local --approval approved를 완료하세요."]);
+
+    if (flags.has("-sL")) return ok([
+      "Starting Nmap list scan (HACKHUB SIMULATION)",
+      `Nmap target list: ${target} (${flags.has("-6") ? "2001:db8::10" : LAB_IP})`,
+      "Host status: not determined by list scan",
+      "Port scan: not performed by -sL",
+      "Name resolution: disabled by -n (if selected); otherwise not performed in this browser fixture",
+      "[SIMULATION] Target enumeration only. No packet or DNS request was sent."
+    ]);
+    if (flags.has("-sn")) return ok([
+      "Starting Nmap host discovery (HACKHUB SIMULATION)",
+      `Nmap report for ${target} (${flags.has("-6") ? "2001:db8::10" : LAB_IP})`,
+      "Host status: up (synthetic discovery fixture)",
+      "Port scan: disabled by -sn",
+      "[SIMULATION] No port table is generated and no packets were sent."
+    ]);
+
+    const selectedScan = scanModes[0] || "default";
+    if (selectedScan === "-sO") {
+      const allProtocols = [{ number: 1, name: "icmp", state: "supported" }, { number: 6, name: "tcp", state: "supported" }, { number: 17, name: "udp", state: "supported" }, { number: 47, name: "gre", state: "not-observed" }];
+      const requested = String(options["-p"] || "1,6,17,47").split(",");
+      const wanted = new Set();
+      for (const item of requested) {
+        const range = /^(\d+)-(\d+)$/.exec(item);
+        if (range) { const lo = Number(range[1]), hi = Number(range[2]); if (lo < 0 || hi > 255 || lo > hi) return fail(["nmap -sO: protocol range must be 0-255"]); for (let n = lo; n <= hi; n++) wanted.add(n); }
+        else if (/^\d+$/.test(item) && Number(item) <= 255) wanted.add(Number(item));
+        else return fail(["nmap -sO: use protocol numbers 0-255 with -p"]);
+      }
+      const protocols = allProtocols.filter(row => wanted.has(row.number));
+      const lines = ["Starting Nmap IP protocol scan (HACKHUB SIMULATION)", `Nmap report for ${target}`, "PROTO  STATE          NAME", ...protocols.map(row => `${String(row.number).padEnd(6)} ${row.state.padEnd(14)} ${row.name}`), "[SIMULATION] IP protocol records only; no TCP/UDP port table and no packets sent."];
+      return ok(lines);
+    }
+
+    const udpMode = selectedScan === "-sU";
+    const mixedTcpUdp = scanModes.includes("-sU") && scanModes.some(mode => mode !== "-sU");
+    const selectedProtocols = mixedTcpUdp ? new Set(["tcp", "udp"]) : new Set([udpMode ? "udp" : "tcp"]);
+    const portSpec = flags.has("-p-") ? "1-65535" : options["-p"] || null;
+    let chosen;
+    if (portSpec) {
+      const wanted = new Set();
+      let currentProto = udpMode ? "udp" : "tcp";
+      let hasProtocolQualifier = false;
+      for (const rawPart of String(portSpec).split(",")) {
+        const part = rawPart.trim();
+        const prefix = /^(T|U):/i.exec(part);
+        if (prefix) { currentProto = prefix[1].toUpperCase() === "U" ? "udp" : "tcp"; hasProtocolQualifier = true; }
+        const protos = prefix || hasProtocolQualifier ? [currentProto] : mixedTcpUdp ? ["tcp", "udp"] : [currentProto];
+        const spec = prefix ? part.slice(prefix[0].length) : part;
+        const servicePorts = { ftp: 21, ssh: 22, telnet: 23, smtp: 25, domain: 53, dns: 53, http: 80, pop3: 110, imap: 143, https: 443, mysql: 3306 };
+        const isNumber = /^\d+$/.test(spec);
+        if (isNumber || Object.prototype.hasOwnProperty.call(servicePorts, spec.toLowerCase())) {
+          const n = isNumber ? Number(spec) : servicePorts[spec.toLowerCase()];
+          if (n < 0 || n > 65535) return fail([`nmap: port range error ${part} (0-65535)`]);
+          protos.forEach(proto => wanted.add(`${proto}:${n}`));
+        } else if (/^\d*-\d*$/.test(spec) && spec.includes("-")) {
+          const [startText, endText] = spec.split("-");
+          const a = startText === "" ? 1 : Number(startText);
+          const b = endText === "" ? 65535 : Number(endText);
+          if (a < 0 || b > 65535 || a > b) return fail([`nmap: port range error ${part} (0-65535)`]);
+          protos.forEach(proto => NMAP_FIXTURE.forEach(row => { if (row.proto === proto && row.port >= a && row.port <= b) wanted.add(`${proto}:${row.port}`); }));
+        } else if (/[*?]/.test(spec) && /^[a-z*?][a-z0-9*?-]*$/i.test(spec)) {
+          const escaped = spec.toLowerCase().replace(/[.+^${}()|[\]\\]/g, "\\        } else if (/^\d+-\d+$/.test(spec)) {
+          const [a, b] = spec.split("-").map(Number);
+          if (a < 0 || b > 65535 || a > b) return fail([`nmap: port range error ${part} (0-65535)`]);
+          protos.forEach(proto => NMAP_FIXTURE.forEach(row => { if (row.proto === proto && row.port >= a && row.port <= b) wanted.add(`${proto}:${row.port}`); }));
+        } else return fail([`nmap: 잘못된 포트 지정 '${part}'. 예: -p 80 또는 -p 22,80,443`]);").replace(/\*/g, ".*").replace(/\?/g, ".");
+          const matcher = new RegExp(`^${escaped}/*
+ * HACKHUB LAB v11 command engine
+ * Standards-informed, read-only synthetic fixtures only.
+ * No operating-system process, socket, DNS query, HTTP request or file write is executed.
+ */
+(function () {
+  "use strict";
+
+  const originalCore = runSimulatedCommandCore;
+  const originalParser = parseCommandOptions;
+  const ok = lines => ({ lines: Array.isArray(lines) ? lines : [String(lines)], error: false });
+  const fail = lines => ({ lines: Array.isArray(lines) ? lines : [String(lines)], error: true });
+  const has = (set, key) => set.has(key);
+  const val = (values, key, fallback = undefined) => values[key] === undefined ? fallback : values[key];
+  const VALID_HOSTS = new Set([LAB_HOST, "local", "localhost"]);
+  const DOC_DATE = new Date(Date.UTC(2026, 10, 30, 0, 30, 0)); // 2026-11-30 09:30 KST
+
+  function addOptions(command, definitions) {
+    const existing = OPTION_CATALOG[command] || [];
+    for (const definition of definitions) {
+      const key = definition.flags.join("|");
+      if (!existing.some(item => item.flags.join("|") === key || item.flags.some(flag => definition.flags.includes(flag)))) existing.push(definition);
+    }
+    OPTION_CATALOG[command] = existing;
+  }
+
+  // 추가 지원 범위만 등록한다. 목록은 해당 도구의 전체 옵션 목록을 뜻하지 않는다.
+  addOptions("ping", [
+    OPT("-I", "출발 인터페이스 또는 주소 지정(가상 표기)", "INTERFACE", ["eth0", "192.0.2.25"]),
+    OPT("-t", "IPv4 TTL 지정(가상 표기)", "TTL", ["32", "64", "128"]),
+    OPT("-p", "데이터 패딩 패턴 지정(내용은 전송하지 않음)", "PATTERN", ["ff", "00"]),
+    OPT("-Q", "QoS/TOS 값 지정(가상 표기)", "TOS", ["0", "0x10", "0x20"]),
+    OPT("-S", "소켓 송신 버퍼 크기 지정(가상 표기)", "BYTES", ["4096", "8192"]),
+    OPT("-A", "적응형 간격 프로필 표시"),
+    OPT("-B", "출발 주소 고정 동작 설명")
+  ]);
+  addOptions("traceroute", [
+    OPT("-f", "첫 TTL/홉 번호 지정", "HOP", ["1", "2", "5"]),
+    OPT("-z", "프로브 사이 대기 간격(초) 지정", "SECONDS", ["0.1", "0.5", "1"])
+  ]);
+  addOptions("grep", [
+    OPT("-e", "검색 패턴을 명시적으로 지정", "PATTERN", ["Failed password", "error", "warning"]),
+    OPT("-f", "가상 패턴 파일에서 검색 패턴 읽기", "FILE", ["/home/analyst/patterns.txt"]),
+    OPT("-x", "전체 줄이 패턴과 일치해야 선택"),
+    OPT("-q", "조용한 모드: 출력 없이 종료 상태만 판정"),
+    OPT("-m", "최대 일치 줄 수", "COUNT", ["1", "2", "5"]),
+    OPT("-s", "파일 접근 오류 메시지 억제")
+  ]);
+  addOptions("pwd", [OPT("-L", "논리 경로 표시(기본)") , OPT("-P", "물리 경로 표시(가상 파일시스템에는 심볼릭 링크 없음)")]);
+  addOptions("history", [
+    OPT("-c", "현재 브라우저 세션 명령 기록 삭제"), OPT("-d", "기록 번호 삭제", "OFFSET", ["1", "2", "3"]),
+    OPT("-a", "현재 세션에서 새 명령을 저장한 것으로 표시(실제 파일 기록 없음)"),
+    OPT("-n", "외부 기록 추가 읽기 요청(브라우저 파일 접근은 하지 않음)"),
+    OPT("-r", "기록 파일 읽기 요청(브라우저 파일 접근은 하지 않음)"),
+    OPT("-w", "기록 파일 쓰기 요청(브라우저 파일 접근은 하지 않음)"),
+    OPT("-p", "history expansion 예시 출력", "ARG", ["!!"]),
+    OPT("-s", "인수를 하나의 명령 기록 항목으로 추가", "ARG", ["review complete"])
+  ]);
+  addOptions("date", [
+    OPT("-d", "지정한 날짜/시간을 가상 시계로 해석", "STRING", ["yesterday", "tomorrow", "2026-11-29"]),
+    OPT("-f", "가상 날짜 파일의 각 줄을 날짜로 해석", "FILE", ["/home/analyst/dates.txt"]),
+    OPT("-I", "ISO 8601 날짜 형식으로 출력"), OPT("-R", "RFC 5322 날짜 형식으로 출력"),
+    OPT("-r", "가상 파일의 수정 시각 사용", "FILE", ["/var/log/auth.log"]),
+    OPT("-u", "UTC 시간대로 출력"), OPT("-s", "시스템 시각 설정 요청(읽기 전용 정책으로 실행 거부)", "STRING", ["2026-11-30 09:30:00"])
+  ]);
+  addOptions("uname", [OPT("-p", "프로세서 종류 표시(샘플)") , OPT("-i", "하드웨어 플랫폼 표시(샘플)")]);
+  addOptions("whois", [OPT("--verbose", "조회 단계 상세 설명"), OPT("--no-recursion", "등록기관에서 등록대행자로의 재귀 조회 생략")]);
+  addOptions("curl", [OPT("-d", "합성 요청 데이터 지정(전송하지 않음)", "DATA", ["q=training"])]);
+
+  // whois -I는 주요 필드 요약이 아니라 IANA referral 흐름을 뜻한다.
+  const whoisI = (OPTION_CATALOG.whois || []).find(item => item.flags.includes("-I"));
+  if (whoisI) whoisI.description = "IANA WHOIS에 먼저 조회한 뒤 권한 있는 서버 referral을 따르는 동작(가상 설명)";
+
+  // nslookup의 전통적인 -type=AAAA / -timeout=5 표기와 date의 +FORMAT 토큰을 보정한다.
+  parseCommandOptions = function (command, rawArgs) {
+    let args = [...rawArgs];
+    if (command === "nslookup") {
+      const expanded = [];
+      for (const item of args) {
+        const match = /^-(type|timeout|retry|port)=(.+)$/i.exec(item);
+        if (match) expanded.push(`-${match[1].toLowerCase()}`, match[2]);
+        else expanded.push(item);
+      }
+      args = expanded;
+    }
+    if (command === "date") {
+      const formats = args.filter(item => item.startsWith("+") && item.length > 1);
+      args = args.filter(item => !(item.startsWith("+") && item.length > 1));
+      const parsed = originalParser(command, args);
+      parsed.positionals.push(...formats);
+      return parsed;
+    }
+    return originalParser(command, args);
+  };
+
+  formatCommandHelp = function (command) {
+    const defs = OPTION_CATALOG[command] || [];
+    const usage = {
+      nmap: "nmap [SCAN TYPE] [OPTIONS] TARGET",
+      ip: "ip [OPTIONS] OBJECT { COMMAND | help }",
+      ss: "ss [OPTIONS] [FILTER]",
+      netstat: "netstat [OPTIONS]",
+      ping: "ping [OPTIONS] DESTINATION",
+      traceroute: "traceroute [OPTIONS] DESTINATION",
+      dig: "dig [@SERVER] NAME [TYPE] [QUERY OPTIONS]",
+      curl: "curl [OPTIONS] URL",
+      journalctl: "journalctl [OPTIONS]",
+      grep: "grep [OPTIONS] PATTERN FILE",
+      whois: "whois [OPTIONS] OBJECT",
+      ps: "ps [OPTIONS]",
+      lsof: "lsof [OPTIONS]",
+      systemctl: "systemctl [OPTIONS] COMMAND [UNIT]",
+      date: "date [OPTIONS] [+FORMAT]",
+      history: "history [OPTIONS]"
+    }[command] || `${command} [OPTIONS] [ARGUMENTS]`;
+    const lines = [
+      `${command.toUpperCase()} — HACKHUB LAB v11`,
+      `Usage: ${usage}`,
+      "지원 범위: 아래에 표시된 옵션만 구현되어 있습니다. 실제 프로그램의 전체 옵션 목록은 아닙니다.",
+      "환경: SYNTHETIC FIXTURE · NETWORK DISABLED · READ ONLY",
+      ""
+    ];
+    if (!defs.length) {
+      if (command === "fail2ban-client") {
+        lines.push("지원 하위 명령:", "  status [jail]   등록된 훈련 jail의 차단 통계 표시", "  ping            로컬 합성 서버 응답 확인", "  version         시뮬레이터 호환 버전 표시", "", "읽기 전용 제한: banip, unbanip, set, reload, start, stop 등의 상태 변경 하위 명령은 실행하지 않습니다.", "허용된 훈련 jail: sshd, nginx-auth", "[SIMULATION] 실제 Fail2Ban 서버나 방화벽은 조회·변경하지 않습니다.");
+        return lines;
+      }
+      lines.push("이름이 HACKHUB 전용이거나 개별 옵션 사전이 아직 없습니다.", "help를 입력해 현재 학습 경로의 명령을 확인하세요.");
+      return lines;
+    }
+    const width = Math.max(...defs.map(item => item.flags.join(", ").length), 12);
+    for (const item of defs) lines.push(`  ${item.flags.join(", ").padEnd(width)}${item.value ? (item.optionalValue ? ` [=${item.value}]` : ` <${item.value}>`) : ""}  ${item.description}`);
+    const notes = {
+      nmap: ["-O는 OS 탐지, -sV는 서비스/버전 탐지입니다.", "-A는 OS·버전·기본 스크립트·traceroute를 묶으며 -p-를 의미하지 않습니다.", "-sn은 포트 스캔 없이 호스트 검색, -Pn은 호스트 검색 생략입니다."],
+      ip: ["a/addr/address는 address 객체 별칭이며 -a/--all은 별도의 전역 옵션입니다.", "-c[=always|auto|never]는 색상 출력이며 JSON(-j)에서는 무시됩니다.", "-p/--pretty는 -j/--json 출력에 들여쓰기를 적용합니다.", "-br/--brief는 addr/link/neigh 일부 show 명령에서 지원됩니다."],
+      ss: ["옵션 없는 ss는 listening이 아닌 열린 소켓 위주로 표시합니다.", "-l은 listening만, -a는 listening과 non-listening 모두 표시합니다."],
+      curl: ["-I는 실제 HEAD 동작이며 응답 본문을 받지 않습니다.", "-X HEAD는 메서드 문자열만 바꾸므로 -I와 동일하지 않습니다.", "curl은 헤더 누락을 자동으로 'MISSING'이라고 분석하지 않습니다."],
+      journalctl: ["-p warning은 warning 및 더 높은 우선순위(emerg~warning)를 포함합니다.", "-p FROM..TO는 두 경계를 포함하는 우선순위 범위입니다."],
+      grep: ["-c는 일치한 줄 수입니다. 일치 문자열의 총 개수가 아닙니다.", "-F는 고정 문자열, -E는 확장 정규식, 기본은 기본 정규식(BRE)입니다."],
+      whois: ["Debian whois의 -I는 IANA referral 조회를 뜻합니다. 요약 출력이 아닙니다."],
+      ping: ["-c가 없으면 일반 ping은 중단 전까지 계속됩니다. 이 시뮬레이터는 제한된 응답 미리보기만 표시합니다."]
+    }[command] || [];
+    if (notes.length) lines.push("", "[SEMANTICS]");
+    notes.forEach(note => lines.push(`  • ${note}`));
+    lines.push("", "이 출력은 로컬 합성 데이터의 규칙을 재현합니다. 실제 운영체제/프로그램을 실행하지 않습니다.");
+    return lines;
+  };
+
+  function parsedCommand(command, rawArgs) {
+    const parsed = parseCommandOptions(command, rawArgs);
+    if (parsed.errors.length) return { error: parsed.errors };
+    const options = parsed.values || {};
+    const flags = new Set((parsed.options || []).map(item => item.flag));
+    return { parsed, options, flags, args: parsed.positionals || [] };
+  }
+  function validateNumeric(value, label, min, max, allowFloat = false) {
+    const n = allowFloat ? Number.parseFloat(value) : Number(value);
+    if (!Number.isFinite(n) || (!allowFloat && !Number.isInteger(n)) || n < min || n > max) return `${label} 값은 ${min}~${max}${allowFloat ? "(실수 가능)" : "(정수)"} 범위여야 합니다.`;
+    return null;
+  }
+  function onlyTarget(args, command, required = true) {
+    const targets = args.filter(item => !item.startsWith("+") && item !== "--");
+    if (!targets.length && !required) return { target: LAB_HOST };
+    if (targets.length !== 1) return { error: `${command}: 대상 인수는 정확히 하나가 필요합니다. 사용법: help ${command}` };
+    if (!VALID_HOSTS.has(targets[0])) return { error: `${command}: 허용되지 않은 대상 '${targets[0]}'. 이 시뮬레이터는 ${LAB_HOST} fixture만 지원합니다.` };
+    return { target: targets[0] === "local" || targets[0] === "localhost" ? LAB_HOST : targets[0] };
+  }
+  function linesResult(rows, opts = {}) {
+    return { lines: rows, error: Boolean(opts.error) };
+  }
+  function humanBytes(bytes, base = 1024) {
+    if (bytes < base) return `${bytes}B`;
+    const units = base === 1000 ? ["B", "kB", "MB", "GB", "TB"] : ["B", "KiB", "MiB", "GiB", "TiB"];
+    let value = bytes, index = 0;
+    while (value >= base && index < units.length - 1) { value /= base; index++; }
+    return `${value.toFixed(value >= 10 ? 0 : 1)}${units[index]}`;
+  }
+
+  const NMAP_FIXTURE = [
+    { port: 22, proto: "tcp", state: "open", service: "ssh", version: "OpenSSH 9.2 (sample)", reason: "syn-ack", rstWindow: 4096, rank: 1 },
+    { port: 80, proto: "tcp", state: "open", service: "http", version: "nginx 1.24 (sample)", reason: "syn-ack", rstWindow: 2048, rank: 2 },
+    { port: 443, proto: "tcp", state: "open", service: "https", version: "nginx 1.24 (sample)", reason: "syn-ack", rstWindow: 1024, rank: 3 },
+    { port: 3306, proto: "tcp", state: "filtered", service: "mysql", version: "", reason: "no-response", rstWindow: null, rank: 4 },
+    { port: 8080, proto: "tcp", state: "closed", service: "http-proxy", version: "", reason: "reset", rstWindow: 0, rank: 5 },
+    { port: 25, proto: "tcp", state: "closed", service: "smtp", version: "", reason: "reset", rstWindow: 0, rank: 6 },
+    { port: 53, proto: "udp", state: "open|filtered", service: "domain", version: "", reason: "no-response", rank: 1 }
+  ];
+
+  function runNmap(rawArgs, white) {
+    const p = parsedCommand("nmap", rawArgs);
+    if (p.error) return fail([...p.error, "도움말: help nmap"]);
+    const { args, flags, options } = p;
+    if (flags.has("-V")) return ok(["Nmap version 7.99 (HACKHUB LAB compatibility profile)"]);
+    if (flags.has("-n") && flags.has("-R")) return fail(["nmap: -n(이름 해석 비활성화)과 -R(이름 해석 강제)은 함께 사용할 수 없습니다."]);
+    if (flags.has("-4") && flags.has("-6")) return fail(["nmap: -4와 -6은 동시에 선택할 수 없습니다."]);
+    const scanModes = ["-sS", "-sT", "-sU", "-sA", "-sW", "-sM", "-sN", "-sF", "-sX", "-sO"].filter(flag => flags.has(flag));
+    const tcpModes = scanModes.filter(flag => flag !== "-sU");
+    if (tcpModes.length > 1 || (scanModes.includes("-sO") && scanModes.length > 1)) return fail([`nmap: incompatible scan combination: ${scanModes.join(", ")}`]);
+    if (flags.has("-sL") && flags.has("-sn")) return fail(["nmap: -sL과 -sn은 서로 다른 호스트 검색 모드이므로 동시에 지정하지 마세요."]);
+    if (flags.has("-sn") && flags.has("-Pn")) return fail(["nmap: -sn(호스트 검색만)과 -Pn(호스트 검색 생략)은 함께 사용하지 마세요."]);
+    if (flags.has("-p") && flags.has("-p-")) return fail(["nmap: -p PORTS와 -p-는 동시에 사용할 수 없습니다."]);
+    if (flags.has("-p") && (flags.has("-F") || flags.has("--top-ports"))) return fail(["nmap: 이 학습 엔진에서는 -p, -F, --top-ports 중 하나의 포트 선택 방식을 사용하세요."]);
+    if (flags.has("-F") && flags.has("--top-ports")) return fail(["nmap: -F와 --top-ports는 동시에 선택할 수 없습니다."]);
+    if (flags.has("-A") && (flags.has("-sC") || flags.has("-sV") || flags.has("-O"))) {
+      // -A는 해당 기능을 이미 포함하므로 중복 옵션은 허용하되 중복 출력하지 않는다.
+    }
+    if (flags.has("--version-light") && flags.has("--version-all")) return fail(["nmap: --version-light와 --version-all은 함께 사용할 수 없습니다."]);
+    if (flags.has("--version-intensity")) {
+      const err = validateNumeric(options["--version-intensity"], "--version-intensity", 0, 9);
+      if (err) return fail([`nmap: ${err}`]);
+    }
+    if (flags.has("-T")) {
+      const err = validateNumeric(options["-T"], "-T", 0, 5);
+      if (err) return fail([`nmap: ${err}`]);
+    }
+    for (const key of ["--top-ports", "--max-os-tries", "--max-retries"]) {
+      if (flags.has(key)) {
+        const err = validateNumeric(options[key], key, 1, key === "--top-ports" ? 65535 : 10);
+        if (err) return fail([`nmap: ${err}`]);
+      }
+    }
+    for (const key of ["--min-rate", "--max-rate"]) {
+      if (flags.has(key)) { const err = validateNumeric(options[key], key, 1, 1000000); if (err) return fail([`nmap: ${err}`]); }
+    }
+    for (const key of ["--host-timeout", "--scan-delay", "--max-scan-delay", "--stats-every"]) {
+      if (flags.has(key) && !/^\d+(?:ms|s|m|h)$/.test(String(options[key]))) return fail([`nmap: ${key} 값은 10ms, 5s, 1m처럼 지정해야 합니다.`]);
+    }
+    if (flags.has("--min-rate") && flags.has("--max-rate") && Number(options["--min-rate"]) > Number(options["--max-rate"])) return fail(["nmap: --min-rate는 --max-rate보다 클 수 없습니다."]);
+    const targetInfo = onlyTarget(args, "nmap", true);
+    if (targetInfo.error) return fail([targetInfo.error, "예시: nmap -sV -p 22,80,443 training-target.local"]);
+    const target = targetInfo.target;
+    if (white && !state.assessment.scopeApproved) return fail(["화이트햇 절차: 먼저 scope-check --target training-target.local --approval approved를 완료하세요."]);
+
+    if (flags.has("-sL")) return ok([
+      "Starting Nmap list scan (HACKHUB SIMULATION)",
+      `Nmap target list: ${target} (${flags.has("-6") ? "2001:db8::10" : LAB_IP})`,
+      "Host status: not determined by list scan",
+      "Port scan: not performed by -sL",
+      "Name resolution: disabled by -n (if selected); otherwise not performed in this browser fixture",
+      "[SIMULATION] Target enumeration only. No packet or DNS request was sent."
+    ]);
+    if (flags.has("-sn")) return ok([
+      "Starting Nmap host discovery (HACKHUB SIMULATION)",
+      `Nmap report for ${target} (${flags.has("-6") ? "2001:db8::10" : LAB_IP})`,
+      "Host status: up (synthetic discovery fixture)",
+      "Port scan: disabled by -sn",
+      "[SIMULATION] No port table is generated and no packets were sent."
+    ]);
+
+    const selectedScan = scanModes[0] || "default";
+    if (selectedScan === "-sO") {
+      const allProtocols = [{ number: 1, name: "icmp", state: "supported" }, { number: 6, name: "tcp", state: "supported" }, { number: 17, name: "udp", state: "supported" }, { number: 47, name: "gre", state: "not-observed" }];
+      const requested = String(options["-p"] || "1,6,17,47").split(",");
+      const wanted = new Set();
+      for (const item of requested) {
+        const range = /^(\d+)-(\d+)$/.exec(item);
+        if (range) { const lo = Number(range[1]), hi = Number(range[2]); if (lo < 0 || hi > 255 || lo > hi) return fail(["nmap -sO: protocol range must be 0-255"]); for (let n = lo; n <= hi; n++) wanted.add(n); }
+        else if (/^\d+$/.test(item) && Number(item) <= 255) wanted.add(Number(item));
+        else return fail(["nmap -sO: use protocol numbers 0-255 with -p"]);
+      }
+      const protocols = allProtocols.filter(row => wanted.has(row.number));
+      const lines = ["Starting Nmap IP protocol scan (HACKHUB SIMULATION)", `Nmap report for ${target}`, "PROTO  STATE          NAME", ...protocols.map(row => `${String(row.number).padEnd(6)} ${row.state.padEnd(14)} ${row.name}`), "[SIMULATION] IP protocol records only; no TCP/UDP port table and no packets sent."];
+      return ok(lines);
+    }
+
+    const udpMode = selectedScan === "-sU";
+    const mixedTcpUdp = scanModes.includes("-sU") && scanModes.some(mode => mode !== "-sU");
+    const selectedProtocols = mixedTcpUdp ? new Set(["tcp", "udp"]) : new Set([udpMode ? "udp" : "tcp"]);
+    const portSpec = flags.has("-p-") ? "1-65535" : options["-p"] || null;
+    let chosen;
+    if (portSpec) {
+      const wanted = new Set();
+      let currentProto = udpMode ? "udp" : "tcp";
+      let hasProtocolQualifier = false;
+      for (const rawPart of String(portSpec).split(",")) {
+        const part = rawPart.trim();
+        const prefix = /^(T|U):/i.exec(part);
+        if (prefix) { currentProto = prefix[1].toUpperCase() === "U" ? "udp" : "tcp"; hasProtocolQualifier = true; }
+        const protos = prefix || hasProtocolQualifier ? [currentProto] : mixedTcpUdp ? ["tcp", "udp"] : [currentProto];
+        const spec = prefix ? part.slice(prefix[0].length) : part;
+        const servicePorts = { ftp: 21, ssh: 22, telnet: 23, smtp: 25, domain: 53, dns: 53, http: 80, pop3: 110, imap: 143, https: 443, mysql: 3306 };
+        const isNumber = /^\d+$/.test(spec);
+        if (isNumber || Object.prototype.hasOwnProperty.call(servicePorts, spec.toLowerCase())) {
+          const n = isNumber ? Number(spec) : servicePorts[spec.toLowerCase()];
+          if (n < 0 || n > 65535) return fail([`nmap: port range error ${part} (0-65535)`]);
+          protos.forEach(proto => wanted.add(`${proto}:${n}`));
+, "i");
+          protos.forEach(proto => NMAP_FIXTURE.forEach(row => { if (row.proto === proto && matcher.test(row.service)) wanted.add(`${proto}:${row.port}`); }));
+        } else return fail([`nmap: 잘못된 포트 지정 '${part}'. 예: -p 80, -p 1-1024, -p http*`]);
+      }
+      chosen = NMAP_FIXTURE.filter(row => wanted.has(`${row.proto}:${row.port}`));
+    } else if (flags.has("-F")) {
+      chosen = NMAP_FIXTURE.filter(row => row.rank <= 100 && selectedProtocols.has(row.proto));
+    } else if (flags.has("--top-ports")) {
+      const count = Number(options["--top-ports"]);
+      chosen = NMAP_FIXTURE.filter(row => selectedProtocols.has(row.proto) && row.rank <= count);
+    } else {
+      chosen = NMAP_FIXTURE.filter(row => selectedProtocols.has(row.proto));
+    }
+
+    if (options["--exclude-ports"]) {
+      const excluded = new Set();
+      for (const part of String(options["--exclude-ports"]).split(",")) {
+        const item = part.trim();
+        const prefix = /^(T|U):/i.exec(item);
+        const proto = prefix ? (prefix[1].toUpperCase() === "U" ? "udp" : "tcp") : (udpMode ? "udp" : "tcp");
+        const spec = prefix ? item.slice(prefix[0].length) : item;
+        if (/^\d+$/.test(spec)) {
+          const n = Number(spec); if (n < 1 || n > 65535) return fail([`nmap: 제외 포트 '${item}'는 1~65535 범위여야 합니다.`]);
+          excluded.add(`${proto}:${n}`);
+        }
+, "i");
+          NMAP_FIXTURE.forEach(row => { if (row.proto === proto && matcher.test(row.service)) excluded.add(`${proto}:${row.port}`); });
         } else return fail([`nmap: 잘못된 제외 포트 '${item}'`]);
       }
       chosen = chosen.filter(row => !excluded.has(`${row.proto}:${row.port}`));
@@ -343,7 +1258,8 @@
         version: ""
       }));
     }
-    if (flags.has("-r")) chosen.sort((a, b) => a.port - b.port);
+    // Nmap presents port rows in numeric order; -r controls probe scheduling, not output sorting.
+    chosen.sort((a, b) => a.port - b.port || a.proto.localeCompare(b.proto));
     if (flags.has("--open")) chosen = chosen.filter(row => ["open", "open|filtered"].includes(row.state));
 
     const versionRequested = flags.has("-sV") || flags.has("-A");
@@ -386,7 +1302,10 @@
       if (flags.has("--osscan-guess")) lines.push("OS guess mode: additional candidate labels may be shown only where the fixture supports them.");
       if (flags.has("--osscan-limit") && !(hasOpen && hasClosed)) lines.push("--osscan-limit: skipped because fixture evidence is insufficient.");
     }
-    if (versionRequested && flags.has("--version-intensity")) lines.push(`Version probe intensity: ${options["--version-intensity"]}/9 (synthetic display profile).`);
+    if (versionRequested) {
+      const intensity = flags.has("--version-light") ? 2 : flags.has("--version-all") ? 9 : Number(options["--version-intensity"] ?? 7);
+      lines.push(`Version probe intensity: ${intensity}/9${flags.has("--version-intensity") || flags.has("--version-light") || flags.has("--version-all") ? " (selected profile)" : " (Nmap default)"} · fixture metadata only.`);
+    }
     if (flags.has("--version-trace")) lines.push("Version trace: parser selected the fixed service-identification explanation; no probes were sent.");
     if (flags.has("--allports")) lines.push("--allports: version detection is not restricted by the default excluded-port list in this fixture.");
     if (flags.has("--resolve-all")) lines.push("--resolve-all: one stored address exists for this training hostname; no additional resolved addresses are available.");
@@ -394,15 +1313,16 @@
     if (flags.has("--max-retries")) lines.push(`Probe retry cap: ${options["--max-retries"]} (metadata only; no probes sent).`);
     if (flags.has("--min-rate") || flags.has("--max-rate")) lines.push(`Rate bounds: min=${options["--min-rate"] || "default"} · max=${options["--max-rate"] || "default"} (display only; no traffic generated).`);
     for (const key of ["--host-timeout", "--scan-delay", "--max-scan-delay"]) if (flags.has(key)) lines.push(`${key}: ${options[key]} (display-only timing parameter; no timer or scan executed).`);
-    if (versionRequested && flags.has("--version-light")) lines.push("Version profile: light (equivalent profile label level 2).");
-    if (versionRequested && flags.has("--version-all")) lines.push("Version profile: all (equivalent profile label level 9).");
+
     if ((flags.has("--version-intensity") || flags.has("--version-light") || flags.has("--version-all")) && !versionRequested) lines.push("Version options have no effect without -sV or -A; no VERSION data was generated.");
     if (flags.has("-sC") || flags.has("-A")) lines.push("NSE section: safe static configuration observations only; no NSE scripts or payloads executed.");
     if (flags.has("-A") || flags.has("--traceroute")) lines.push("TRACEROUTE (synthetic): 192.0.2.1 → 198.51.100.1 → 192.0.2.10. No packets sent.");
     if (flags.has("--packet-trace")) lines.push("[SIMULATED TRACE] Example event labels only. No packet was constructed or transmitted.");
     if (flags.has("--osscan-guess") && !osRequested) lines.push("--osscan-guess has no effect without -O or -A.");
     if (flags.has("--stats-every")) lines.push(`Statistics preview interval: ${options["--stats-every"]}; one static summary is shown.`);
-    if (flags.has("-r")) lines.push("Port ordering: ascending (the displayed result table is sorted; scan scheduling is not simulated).");
+    lines.push(flags.has("-r")
+      ? "Port scan order: sequential (-r); the output table is numerically sorted."
+      : "Port scan order: default randomized scheduling; the output table is numerically sorted.");
     if (flags.has("-v") || flags.has("-vv")) lines.push(`Verbosity: ${flags.has("-vv") ? "level 2" : "level 1"}; ${chosen.length} fixture row(s).`);
     if (flags.has("-d")) lines.push("Debug: option parser and fixture selection completed.");
     lines.push("[SIMULATION] Synthetic local records only. No network, DNS, process, or packet activity occurred.");
@@ -1694,6 +2614,7 @@
     const command = (tokens[0] || "").toLowerCase();
     const rawArgs = tokens.slice(1);
     if (!command || ["help", "man", "clear"].includes(command)) return null;
+    if (command === "nmap" && rawArgs.length === 0) return ok(formatCommandHelp("nmap"));
     if (rawArgs.includes("--help") || (command === "nmap" && rawArgs.includes("-h"))) return ok(formatCommandHelp(command));
     if (command === "ip") return runIp(rawArgs, white);
     if (command === "nmap") return runNmap(rawArgs, white);
