@@ -168,7 +168,7 @@ console.log("tool-specific compatibility edge cases:");
 const mixedNmap=output(lab.run("nmap -sA -sU -p T:22,U:53 training-target.local",true));
 assert.ok(mixedNmap.includes("22/tcp unfiltered"),"Nmap ACK semantics must apply to TCP in a combined TCP+UDP scan");
 assert.ok(mixedNmap.includes("53/udp open|filtered"),"Nmap UDP rows must retain UDP fixture states in a combined scan");
-const lsofTcp443=output(lab.run("lsof -iTCP:443",true));
+const lsofTcp443=output(lab.run("lsof -nP -iTCP:443",true));
 assert.ok(lsofTcp443.includes("nginx")&&lsofTcp443.includes("443"),"lsof -iTCP:443 must return matching TCP/443 fixture rows");
 assert.ok(!lsofTcp443.includes("*:80")&&!lsofTcp443.includes("*:22"),"lsof -iTCP:443 must exclude other ports");
 assert.equal(output(lab.run("systemctl is-active nginx",true)).trim(),"active","systemctl is-active must resolve default .service suffix");
