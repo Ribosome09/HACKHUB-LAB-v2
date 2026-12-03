@@ -1375,6 +1375,7 @@ function runSimulatedCommandCore(raw, white) {
     rows = rows.slice(0, Math.max(1, Math.min(100, Number(options["-n"] || rows.length))));
     const format = String(options["-o"] || "short");
     const formatted = rows.map(row => format === "json" ? JSON.stringify({ MESSAGE: row.text, PRIORITY: row.level, UNIT: row.unit }) : format === "cat" ? row.text.split(": ").slice(1).join(": ") : format === "verbose" ? `${row.text}\n    PRIORITY=${row.level} UNIT=${row.unit}` : row.text);
+    if (format === "json") return ok(formatted);
     return ok([`-- Logs (boot=${options["-b"] || "current"}, priority=${priority}, unit=${options["-u"] || "all"}, since=${options["--since"] || "all"}, until=${options["--until"] || "now"}, output=${format}) SAMPLE --`, ...formatted, ...(flags.has("--no-pager") ? ["Pager: disabled (--no-pager)"] : []), "[SIMULATION] System journal was not queried."]);
   }
   if (command === "grep") {
@@ -1679,7 +1680,7 @@ function runSimulatedCommandCore(raw, white) {
     const cutoff = period === "1h" ? "2026-11-30 08:30:00" : period === "24h" ? "2026-11-29 09:30:00" : "2026-11-23 09:30:00";
     let selected = events.filter(event => event.time >= cutoff);
     if (options["--source"]) selected = selected.filter(event => event.source === options["--source"]);
-    if (options["--format"] === "json") return ok([JSON.stringify(selected, null, 2), `[SIMULATION] ${selected.length} event(s), no live telemetry queried.`]);
+    if (options["--format"] === "json") return ok([JSON.stringify(selected, null, 2)]);
     return ok([`[EVENT TIMELINE] last=${period} source=${options["--source"] || "all"} (SAMPLE)`, ...selected.map(event => `${event.time} [${event.source}] ${event.text}`), `Displayed: ${selected.length}`]);
   }
   if (command === "event-view") {
@@ -1737,8 +1738,8 @@ function runSimulatedCommandCore(raw, white) {
       { host: "admin.training-target.local", address: "192.0.2.11", role: "management portal", scope: "in-scope sample" },
       { host: "support.training-target.local", address: "192.0.2.12", role: "support API", scope: "in-scope sample" }
     ];
-    if (options["--format"] === "json") return ok([JSON.stringify(assets, null, 2), "[SIMULATION] JSON asset inventory"]);
-    if (options["--format"] === "csv") return ok(["host,address,role,scope", ...assets.map(item => [item.host, item.address, item.role, item.scope].join(",")), "[SIMULATION] CSV asset inventory"]);
+    if (options["--format"] === "json") return ok([JSON.stringify(assets, null, 2)]);
+    if (options["--format"] === "csv") return ok(["host,address,role,scope", ...assets.map(item => [item.host, item.address, item.role, item.scope].join(","))]);
     return ok(["[ASSET INVENTORY] APPROVED TRAINING SCOPE", ...assets.map(item => `${item.host.padEnd(32)} ${item.address.padEnd(15)} ${item.role}`), `Scope: ${options["--scope"] || "approved"}`, `Format: ${options["--format"] || "table"}`, "Out-of-scope assets: excluded", "[PASS] 가상 자산 인벤토리가 작성되었습니다."]);
   }
   if (command === "service-review") {
@@ -1866,7 +1867,7 @@ function runSimulatedCommandCore(raw, white) {
   if (command === "system-map") {
     state.intrusion.mapReviewed = true;
     const map = { edges: ["Internet", "nginx reverse proxy", "training application"], identity: ["analyst", "service", "administrator"], data: "synthetic records only", telemetry: ["auth logs", "endpoint events", "proxy/firewall summaries"] };
-    if (options["--format"] === "json") return ok([JSON.stringify(map, null, 2), "[SIMULATION] JSON system map"]);
+    if (options["--format"] === "json") return ok([JSON.stringify(map, null, 2)]);
     const details = flags.has("--detail") ? ["Trust boundaries: internet / reverse proxy / application / identity / synthetic data", "Telemetry: authentication / process inventory / service metadata / network flow"] : [];
     return ok(["[SYSTEM MAP] SYNTHETIC TRAINING NETWORK", "Internet edge → nginx reverse proxy → training application", "Identity boundary → analyst / service / administrator sample roles", "Data boundary → synthetic records only", "Monitoring → auth logs · endpoint events · proxy/firewall summaries", ...details, "[SIMULATION] 실재 시스템이나 계정은 존재하지 않습니다."]);
   }
@@ -2000,7 +2001,7 @@ function runSimulatedCommandCore(raw, white) {
       if (missing.length) return fail(["보고서 최종 발행 전에 완료할 단계가 남아 있습니다.", ...missing.map(item => ` - ${item}`), "assessment-status로 현재 상태를 확인하세요."]);
       a.reportGenerated = true;
       const report = { title: "HACKHUB AUTHORIZED TRAINING", target: `${LAB_HOST} (${LAB_IP})`, authorization: "confirmed", method: "asset inventory · scoped service review · web/TLS/identity/input/API review · static evidence triage", findings: ["WEB-001 MEDIUM", "AUTH-001 MEDIUM candidate", "SVC-001 HIGH candidate"], remediation: "CSP policy review and approved change plan", retest: "WEB-001 PASS (simulation)", limitations: "no live traffic, exploit, credential attempt, or production change" };
-      if (options["--format"] === "json") return ok([JSON.stringify(report, null, 2), "[PASS] JSON 보고서가 생성되었습니다. (SIMULATION)"]);
+      if (options["--format"] === "json") return ok([JSON.stringify(report, null, 2)]);
       return ok(["[FINAL PENETRATION TEST REPORT] HACKHUB AUTHORIZED TRAINING", `Target: ${report.target}`, "Authorization / scope: confirmed", `Method: ${report.method}`, `Findings: ${report.findings.join(" · ")}`, "Remediation: CSP policy review and approved change plan", "Retest: WEB-001 PASS (simulation)", ...(flags.has("--include-evidence") ? ["Evidence: redacted training fixtures · header snapshot · policy baseline · lab timestamp"] : []), ...(flags.has("--include-limitations") || !flags.has("--include-evidence") ? [`Limitations: ${report.limitations}`] : []), `Output format: ${options["--format"] || "text"}`, "[PASS] 보고서가 생성되었습니다."]);
     }
     const x = state.intrusion;
@@ -2017,7 +2018,7 @@ function runSimulatedCommandCore(raw, white) {
     if (missing.length) return fail(["분석 보고서 작성 전에 완료할 단계가 남아 있습니다.", ...missing.map(item => ` - ${item}`), "status로 진행 상태를 확인하세요."]);
     x.reportGenerated = true;
     const report = { title: "SYSTEM INTRUSION ANALYSIS REPORT", phases: "reconnaissance · initial-access concept · privilege boundary · persistence indicators · command-channel indicators · impact", completed: "6/6", evidence: "synthetic logs and fixed configuration records", correlation: "auth → web → identity/service → network → integrity", defenderResponse: "preserve logs · contain affected scope · review identities · restore known-good baseline", limitations: "no live access, payload, malware, or data operation occurred" };
-    if (options["--format"] === "json") return ok([JSON.stringify(report, null, 2), "[PASS] JSON 시스템 침해 분석 보고서 생성 완료 (SIMULATION)"]);
+    if (options["--format"] === "json") return ok([JSON.stringify(report, null, 2)]);
     return ok(["[SYSTEM INTRUSION ANALYSIS REPORT] SIMULATION", `Phases: ${report.phases}`, `Completed phases: ${report.completed}`, ...(flags.has("--include-evidence") ? [`Evidence: ${report.evidence}`, `Correlation: ${report.correlation}`] : []), "Defender response: preserve logs · contain affected scope · review identities · restore known-good baseline", ...(flags.has("--include-limitations") || !flags.has("--include-evidence") ? [`Limitations: ${report.limitations}`] : []), `Output format: ${options["--format"] || "text"}`]);
   }
 
