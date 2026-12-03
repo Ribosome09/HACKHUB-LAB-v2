@@ -416,7 +416,7 @@
     if (flags.has("-c") && !["always", "auto", "never"].includes(String(options["-c"] || "always"))) return fail(["ip: --color 값은 always, auto, never 중 하나여야 합니다."]);
     // iproute2 ignores --color when JSON output is requested; --pretty only affects JSON.
     // JSON mode suppresses color; pretty-print is a modifier, not a recursive re-parse.
-    if (flags.has("-p") && !flags.has("-j")) return runIp(rawArgs.filter(x => x !== "-p"), white);
+    // --pretty without --json does not trigger a recursive command parse.
     const objectAliases = { a: "address", addr: "address", address: "address", l: "link", link: "link", r: "route", route: "route", n: "neigh", neigh: "neigh", neighbor: "neigh", monitor: "monitor" };
     const objectIndex = args.findIndex(token => Object.prototype.hasOwnProperty.call(objectAliases, token.toLowerCase()));
     if (objectIndex < 0) return fail(["ip [ OPTIONS ] OBJECT { COMMAND | help }", "예: ip a · ip -br addr show · ip -j -p addr show · ip route show"]);
