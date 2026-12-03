@@ -394,4 +394,3 @@
 
   console.info("HACKHUB LAB v11 workflow engine loaded.");
 })();
-})();
