@@ -7,7 +7,7 @@ node tests/runtime-regression.js
 node tests/compatibility-smoke.js
 ```
 
-- `runtime-regression.js`: 앱의 실제 명령 실행 함수를 VM에서 호출해 화이트햇·블랙햇 메뉴 예제와 주요 출력·오류 동작을 검사합니다. DOM 렌더링은 건너뛰며 실제 OS·파일·네트워크에는 접근하지 않습니다.
-- `compatibility-smoke.js`: JavaScript 문법과 최근 수정 코드의 회귀 조건을 검사합니다.
+- `runtime-regression.js`: 브라우저 DOM 초기 렌더링을 생략하고 앱의 실제 명령 처리 함수를 Node.js VM에서 호출합니다. 화이트햇·블랙햇 메뉴 예제 96개와 현재 옵션 카탈로그의 각 옵션을 개별로 실행하며, Nmap 옵션 조합별 출력 차이와 주요 JSON·오류 상태를 검사합니다.
+- `compatibility-smoke.js`: JavaScript 문법 및 최근 수정 구간의 소스 회귀 조건을 검사합니다.
 
-이 검사는 지원되는 대표 사례의 회귀 검사입니다. 실제 Linux 도구 전체와의 완전한 호환성이나 브라우저 E2E를 인증하는 테스트는 아닙니다.
+**검사 한계:** 옵션별 단독 실행 검사는 옵션 파싱·명령 처리 연결과 예외 여부를 확인합니다. 모든 옵션 조합의 결과가 실제 Linux 버전별 동작과 동일한지 검증하는 것은 아닙니다. 두 테스트 모두 고정된 합성 데이터만 사용하며 실제 OS, 파일, DNS, HTTP 또는 네트워크에 접근하지 않습니다.
