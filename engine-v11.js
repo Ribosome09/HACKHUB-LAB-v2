@@ -1253,7 +1253,8 @@
     { command: "app-server", pid: 610, user: "app", type: "IPv4", proto: "TCP", host: "192.0.2.10", port: "8443", name: "192.0.2.10:8443 (ESTABLISHED)" }
   ];
   function runLsof(rawArgs) {
-    const p = parsedCommand("lsof", rawArgs);
+    const normalizedArgs = rawArgs.flatMap(token => token.startsWith("-i") && token !== "-i" ? ["-i", token.slice(2)] : [token]);
+    const p = parsedCommand("lsof", normalizedArgs);
     if (p.error) return fail([...p.error, "도움말: help lsof"]);
     const { flags, options } = p;
     const groups = [];
@@ -1262,7 +1263,8 @@
       groups.push(row => {
         const proto = /TCP|UDP/i.exec(value)?.[0]?.toUpperCase();
         const port = /:(\d+)/.exec(value)?.[1];
-        const host = /@([^:]+)/.exec(value)?.[1];
+        const rawHost = /@([^:]+)/.exec(value)?.[1];
+        const host = rawHost === "training-target.local" ? "192.0.2.10" : rawHost;
         return (!proto || row.proto === proto) && (!port || row.port === port) && (!host || row.host === host || row.host === "*");
       });
     }
@@ -1310,7 +1312,8 @@
     }
     if (verb === "list-unit-files") return ok(["UNIT FILE                 STATE", ...SYSTEM_UNITS.map(row => `${row.unit.padEnd(25)} ${row.unitFileState}`), "[SIMULATION] Unit-file inventory fixture."]);
     if (verb === "show") {
-      const unit = SYSTEM_UNITS.find(row => row.unit === name || row.unit === (name.includes(".") ? name : name + ".service"));
+      const name = args[1];
+      const unit = SYSTEM_UNITS.find(row => row.unit === name || row.unit === (name && name.includes(".") ? name : name + ".service"));
       if (!unit) return fail(["systemctl show: 존재하는 fixture unit 이름을 지정하세요."]);
       return ok([`Id=${unit.unit}`, `LoadState=${unit.load}`, `ActiveState=${unit.active}`, `SubState=${unit.sub}`, `Description=${unit.description}`]);
     }
@@ -1507,8 +1510,11 @@
       state.previousCwd = state.cwd; state.cwd = next; return ok([]);
     }
     if (command === "ls" || command === "tree") {
-      const target = normalizeVirtualPath(args[0] || state.cwd);
-      if (!VIRTUAL_DIRS[target]) return fail([`${command}: ${target}: 가상 디렉터리를 찾을 수 없습니다.`]);
+      const targets = args.length ? args.map(value => normalizeVirtualPath(value, state.cwd)) : [state.cwd];
+      if (command === "tree" && targets.length > 1) return fail(["tree: 이 학습 프로필은 한 번에 디렉터리 하나만 지원합니다."]);
+      const invalid = targets.find(path => !VIRTUAL_DIRS[path]);
+      if (invalid) return fail([`${command}: ${invalid}: 가상 디렉터리를 찾을 수 없습니다.`]);
+      const target = targets[0];
       const hidden = flags.has("-a");
       if (command === "ls") {
         const walk = path => {
@@ -1529,7 +1535,7 @@
           }
           return rows;
         };
-        return ok([`${target}:`, ...walk(target)]);
+        return ok(targets.flatMap(path => [`${path}:`, ...walk(path)]));
       }
       const depthLimit = Number(options["-L"] || 3);
       if (!Number.isInteger(depthLimit) || depthLimit < 1 || depthLimit > 4) return fail(["tree: -L은 1~4 정수여야 합니다."]);
@@ -1546,23 +1552,30 @@
       walk(target, 0); return ok(rows);
     }
     if (["cat", "head", "tail"].includes(command)) {
-      const pathArg = args.find(item => item.startsWith("/")) || args[0];
-      if (!pathArg) return fail([`${command}: 파일 경로가 필요합니다.`]);
-      const path = normalizeVirtualPath(pathArg);
-      const content = virtualFileContents(path);
-      if (content === null) return fail([`${command}: ${pathArg}: 가상 파일을 찾을 수 없습니다.`]);
-      let rows = content.replace(/\n$/, "").split("\n");
-      if (["head", "tail"].includes(command)) {
-        const n = Number(options["-n"] === undefined ? 10 : options["-n"]);
-        if (!Number.isInteger(n) || n < 0 || n > 1000) return fail([`${command}: -n은 0~1000 정수여야 합니다.`]);
-        rows = command === "head" ? rows.slice(0, n) : rows.slice(Math.max(0, rows.length - n));
+      if (!args.length) return fail([`${command}: 파일 경로가 필요합니다.`]);
+      const n = Number(options["-n"] === undefined ? 10 : options["-n"]);
+      if (["head", "tail"].includes(command) && (!Number.isInteger(n) || n < 0 || n > 1000)) return fail([`${command}: -n은 0~1000 정수여야 합니다.`]);
+      const output = [];
+      let lineCounter = 0;
+      for (let fileIndex = 0; fileIndex < args.length; fileIndex++) {
+        const rawPath = args[fileIndex];
+        const path = normalizeVirtualPath(rawPath, state.cwd);
+        const content = virtualFileContents(path);
+        if (content === null) return fail([`${command}: ${rawPath}: 가상 파일을 찾을 수 없습니다.`]);
+        let rows = content.replace(/\n$/, "").split("\n");
+        if (command === "head") rows = rows.slice(0, n);
+        if (command === "tail") rows = rows.slice(Math.max(0, rows.length - n));
+        if (command === "cat") {
+          if (flags.has("-b")) rows = rows.map(line => line.length ? `${String(++lineCounter).padStart(6)}\t${line}` : line);
+          else if (flags.has("-n")) rows = rows.map(line => `${String(++lineCounter).padStart(6)}\t${line}`);
+          if (flags.has("-A")) rows = rows.map(line => `${line.replace(/\t/g, "^I")}$`);
+        } else if (args.length > 1) {
+          if (fileIndex) output.push("");
+          output.push(`==> ${rawPath} <==`);
+        }
+        output.push(...rows);
       }
-      if (command === "cat") {
-        if (flags.has("-b")) { let index = 0; rows = rows.map(line => line.length ? `${String(++index).padStart(6)}\t${line}` : line); }
-        else if (flags.has("-n")) rows = rows.map((line, index) => `${String(index + 1).padStart(6)}\t${line}`);
-        if (flags.has("-A")) rows = rows.map(line => `${line.replace(/\t/g, "^I")}$`);
-      }
-      return ok(rows);
+      return ok(output);
     }
     if (command === "date") {
       if (flags.has("-s")) return fail(["date -s: 시스템 시각 변경은 HACKHUB의 읽기 전용 환경에서 비활성화되어 있습니다."]);
