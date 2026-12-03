@@ -247,7 +247,9 @@
       "[SIMULATION] No port table is generated and no packets were sent."
     ]);
 
-    const selectedScan = scanModes[0] || "default";
+    const tcpScan = scanModes.find(flag => !["-sU", "-sO"].includes(flag)) || null;
+    const udpRequested = scanModes.includes("-sU");
+    const selectedScan = scanModes.includes("-sO") ? "-sO" : (tcpScan || (udpRequested ? "-sU" : "default"));
     if (selectedScan === "-sO") {
       const allProtocols = [{ number: 1, name: "icmp", state: "supported" }, { number: 6, name: "tcp", state: "supported" }, { number: 17, name: "udp", state: "supported" }, { number: 47, name: "gre", state: "not-observed" }];
       const requested = String(options["-p"] || "1,6,17,47").split(",");
@@ -263,8 +265,8 @@
       return ok(lines);
     }
 
-    const udpMode = selectedScan === "-sU";
-    const mixedTcpUdp = scanModes.includes("-sU") && scanModes.some(mode => mode !== "-sU");
+    const udpMode = udpRequested && !tcpScan;
+    const mixedTcpUdp = udpRequested && Boolean(tcpScan);
     const selectedProtocols = mixedTcpUdp ? new Set(["tcp", "udp"]) : new Set([udpMode ? "udp" : "tcp"]);
     const portSpec = flags.has("-p-") ? "1-65535" : options["-p"] || null;
     let chosen;
@@ -321,23 +323,21 @@
     }
 
     // Nmap scan methods have different state semantics. These are synthetic response fixtures, not live probes.
-    const ackScan = selectedScan === "-sA";
-    const windowScan = selectedScan === "-sW";
-    const flagScan = ["-sM", "-sN", "-sF", "-sX"].includes(selectedScan);
+    const tcpStateMode = tcpScan || selectedScan;
+    const ackScan = tcpStateMode === "-sA";
+    const windowScan = tcpStateMode === "-sW";
+    const flagScan = ["-sM", "-sN", "-sF", "-sX"].includes(tcpStateMode);
     const stateScan = ackScan || windowScan || flagScan;
     if (ackScan) {
-      // ACK scan cannot determine open vs closed: an RST means unfiltered.
-      chosen = chosen.map(row => ({ ...row, state: row.state === "filtered" ? "filtered" : "unfiltered", version: "" }));
+      chosen = chosen.map(row => row.proto !== "tcp" ? row : ({ ...row, state: row.state === "filtered" ? "filtered" : "unfiltered", version: "" }));
     } else if (windowScan) {
-      // Window scan classifies a received RST using the synthetic TCP window field.
-      chosen = chosen.map(row => ({
+      chosen = chosen.map(row => row.proto !== "tcp" ? row : ({
         ...row,
         state: row.state === "filtered" || row.rstWindow === null ? "filtered" : row.rstWindow > 0 ? "open" : "closed",
         version: ""
       }));
     } else if (flagScan) {
-      // RFC-style NULL/FIN/Xmas/Maimon sample: silence => open|filtered; RST => closed; ICMP reject => filtered.
-      chosen = chosen.map(row => ({
+      chosen = chosen.map(row => row.proto !== "tcp" ? row : ({
         ...row,
         state: row.state === "filtered" ? "filtered" : row.state === "closed" ? "closed" : "open|filtered",
         version: ""
@@ -440,7 +440,12 @@
     if (objectIndex < 0) return fail(["ip [ OPTIONS ] OBJECT { COMMAND | help }", "예: ip a · ip -br addr show · ip -j -p addr show · ip route show"]);
     const object = objectAliases[args[objectIndex].toLowerCase()];
     const action = (args[objectIndex + 1] || "show").toLowerCase();
-    if (!["show", "list", "get"].includes(action) && object !== "monitor") return fail([`ip ${object}: 이 학습용 엔진은 show/list 하위 명령만 지원합니다.`, `예: ip ${object} show`]);
+    const validActions = {
+      address: ["show", "list"], link: ["show", "list"],
+      route: ["show", "list", "get"], neigh: ["show", "list", "get"],
+      monitor: ["show", "link", "address", "route", "all"]
+    };
+    if (!validActions[object]?.includes(action)) return fail([`ip ${object}: 지원하지 않는 하위 명령 '${action}'. 허용: ${(validActions[object] || []).join(", ")}`]);
     const ns = options["-n"];
     if (ns && !["default", "lab"].includes(String(ns))) return fail([`ip: 네임스페이스 '${ns}'는 fixture에 없습니다. 사용 가능: default, lab`]);
     if (flags.has("-0") && (flags.has("-4") || flags.has("-6") || options["-f"])) return fail(["ip: -0/link family와 inet/inet6 family는 동시에 선택할 수 없습니다."]);
@@ -457,9 +462,17 @@
       { ifindex: 2, ifname: "eth0", flags: "<BROADCAST,MULTICAST,UP,LOWER_UP>", mtu: 1500, state: "UP", qdisc: "fq_codel", addr: [{ family: "inet", local: ns === "lab" ? "198.51.100.25" : "192.0.2.25", prefixlen: 24, scope: "global" }, { family: "inet6", local: "2001:db8::25", prefixlen: 64, scope: "global" }], rx: 18420, tx: 16221, bytesRx: 2457812, bytesTx: 1984200 },
       { ifindex: 3, ifname: "wlan0", flags: "<BROADCAST,MULTICAST>", mtu: 1500, state: "DOWN", qdisc: "noop", addr: [], rx: 0, tx: 0, bytesRx: 0, bytesTx: 0 }
     ];
+    let selectedInterfaces = interfaces;
+    if (object === "address" || object === "link") {
+      const selectors = args.slice(objectIndex + 2);
+      if (selectors.length) {
+        if (selectors.length !== 2 || selectors[0] !== "dev") return fail([`ip ${object} show: 이 학습 프로필에서 지원하는 선택자는 'dev IFACE'입니다.`]);
+        selectedInterfaces = interfaces.filter(item => item.ifname === selectors[1]);
+        if (!selectedInterfaces.length) return fail([`ip ${object} show: 장치 '${selectors[1]}'이 fixture에 없습니다.`]);
+      }
+    }
     if (object === "address") {
-      if (args.length > objectIndex + 2) return fail([`ip address ${action}: 이 학습 프로필은 추가 객체 선택자를 지원하지 않습니다: ${args.slice(objectIndex + 2).join(" ")}`]);
-      const filteredInterfaces = interfaces.map(item => ({ ...item, addr: item.addr.filter(addr => family === "all" || family === "link" || addr.family === family) }));
+      const filteredInterfaces = selectedInterfaces.map(item => ({ ...item, addr: item.addr.filter(addr => family === "all" || family === "link" || addr.family === family) }));
       if (family === "link") filteredInterfaces.forEach(item => item.addr = []);
       const displayIp = value => flags.has("-r") ? ({ "192.0.2.25": "analyst-host.training.local", "2001:db8::25": "analyst-v6.training.local", "127.0.0.1": "localhost", "::1": "localhost" }[value] || value) : value;
       const colorMode = options["-c"] || "always";
@@ -498,15 +511,14 @@
       return ok([prefix + lines.join("\n"), "[SIMULATION] No kernel interface was queried."]);
     }
     if (object === "link") {
-      if (args.length > objectIndex + 2) return fail([`ip link ${action}: 이 학습 프로필은 추가 객체 선택자를 지원하지 않습니다: ${args.slice(objectIndex + 2).join(" ")}`]);
-      const data = interfaces.map(item => ({ ifindex: item.ifindex, ifname: item.ifname, flags: item.flags, mtu: item.mtu, operstate: item.state, address: item.ifname === "lo" ? "00:00:00:00:00:00" : "02:00:00:00:00:10" }));
+      const data = selectedInterfaces.map(item => ({ ifindex: item.ifindex, ifname: item.ifname, flags: item.flags, mtu: item.mtu, operstate: item.state, address: item.ifname === "lo" ? "00:00:00:00:00:00" : "02:00:00:00:00:10" }));
       if (flags.has("-j")) return ok([JSON.stringify(data, null, flags.has("-p") ? 2 : 0)]);
       const colorMode = options["-c"] || "always";
       const colorEnabled = flags.has("-c") && colorMode !== "never";
       const paintState = value => !colorEnabled ? value : value === "UP" ? `\u001b[01;32m${value}\u001b[0m` : value === "DOWN" ? `\u001b[01;31m${value}\u001b[0m` : `\u001b[33m${value}\u001b[0m`;
-      if (flags.has("-br")) return ok(["IFACE  STATE    MTU", ...interfaces.map(item => `${item.ifname.padEnd(6)} ${paintState(item.state).padEnd(8)} ${item.mtu}`)]);
+      if (flags.has("-br")) return ok(["IFACE  STATE    MTU", ...selectedInterfaces.map(item => `${item.ifname.padEnd(6)} ${paintState(item.state).padEnd(8)} ${item.mtu}`)]);
       const rows = [];
-      interfaces.forEach(item => {
+      selectedInterfaces.forEach(item => {
         rows.push(`${item.ifindex}: ${item.ifname}: ${item.flags} mtu ${item.mtu} qdisc ${item.qdisc} state ${paintState(item.state)}`);
         if (flags.has("-s")) rows.push(`    RX: ${item.rx} packets ${prettyStat(item.bytesRx)} bytes 0 errors 0 dropped 0`, `    TX: ${item.tx} packets ${prettyStat(item.bytesTx)} bytes 0 errors 0 dropped 0`);
         if (flags.has("-d")) rows.push(`    link/ether ${item.ifname === "lo" ? "00:00:00:00:00:00" : "02:00:00:00:00:10"} brd ff:ff:ff:ff:ff:ff`);
@@ -1127,7 +1139,11 @@
       });
       rendered.push(...fileRows);
     }
-    if (flags.has("-q")) return totalMatches && !fileErrors ? ok([]) : fail([]);
+    if (flags.has("-q")) return totalMatches > 0 ? ok([]) : fail([]);
+    if (totalMatches === 0 && !fileErrors) {
+      if (flags.has("-c")) return fail(rendered);
+      return fail([]);
+    }
     if (!rendered.length) rendered.push("(no matching lines)");
     if (flags.has("--color")) {
       const when = options["--color"] || "auto";
@@ -1285,38 +1301,57 @@
     { command: "app-server", pid: 610, user: "app", type: "IPv4", proto: "TCP", host: "192.0.2.10", port: "8443", name: "192.0.2.10:8443 (ESTABLISHED)" }
   ];
   function runLsof(rawArgs) {
-    const normalizedArgs = rawArgs.flatMap(token => token.startsWith("-i") && token !== "-i" ? ["-i", token.slice(2)] : [token]);
-    const p = parsedCommand("lsof", normalizedArgs);
+    const p = parsedCommand("lsof", rawArgs);
     if (p.error) return fail([...p.error, "도움말: help lsof"]);
     const { flags, options } = p;
     const groups = [];
     if (flags.has("-i")) {
-      const value = String(options["-i"] === true ? "" : options["-i"]);
-      groups.push(row => {
-        const proto = /TCP|UDP/i.exec(value)?.[0]?.toUpperCase();
-        const port = /:(\d+)/.exec(value)?.[1];
-        const rawHost = /@([^:]+)/.exec(value)?.[1];
-        const host = rawHost === "training-target.local" ? "192.0.2.10" : rawHost;
-        return (!proto || row.proto === proto) && (!port || row.port === port) && (!host || row.host === host || row.host === "*");
+      const selector = String(options["-i"] === true ? "" : options["-i"]);
+      const match = /^(?:([46]))?(?:(TCP|UDP))?(?:@([^:]+))?(?::([0-9,*-]+))?$/i.exec(selector);
+      if (!match) return fail([`lsof: 잘못된 -i 선택자 '${selector}'. 예: -i, -iTCP, -iTCP:443, -i@training-target.local`]);
+      const family = match[1] || null, protocol = match[2] ? match[2].toUpperCase() : null;
+      const rawHost = match[3] || null, portSpec = match[4] || null;
+      const hostAliases = {"training-target.local":"192.0.2.10","analyst-host.local":"192.0.2.25","localhost":"127.0.0.1","192.0.2.10":"192.0.2.10","192.0.2.25":"192.0.2.25","127.0.0.1":"127.0.0.1","*":"*"};
+      const host = rawHost ? hostAliases[rawHost] : null;
+      if (rawHost && host === undefined) return fail([`lsof: host '${rawHost}'은 이 훈련 fixture에 없습니다.`]);
+      const ports = [];
+      if (portSpec) for (const part of portSpec.split(",")) {
+        if (part === "*") { ports.push(() => true); continue; }
+        const range = /^(\d+)-(\d+)$/.exec(part);
+        if (range) {
+          const from=Number(range[1]), to=Number(range[2]);
+          if(from<0||to>65535||from>to)return fail([`lsof: 잘못된 포트 범위 '${part}'`]);
+          ports.push(value=>Number(value)>=from&&Number(value)<=to);
+        } else if (/^\d+$/.test(part)) {
+          const number=Number(part); if(number<0||number>65535)return fail([`lsof: 잘못된 포트 '${part}'`]);
+          ports.push(value=>Number(value)===number);
+        } else return fail([`lsof: 잘못된 포트 선택자 '${part}'`]);
+      }
+      groups.push(row=>{
+        const familyMatch=!family||(family==="4"?row.type==="IPv4":row.type==="IPv6");
+        const protocolMatch=!protocol||row.proto===protocol;
+        const hostMatch=!host||row.host===host||row.host==="*";
+        const portMatch=!ports.length||ports.some(test=>test(row.port));
+        return familyMatch&&protocolMatch&&hostMatch&&portMatch;
       });
     }
-    if (options["-p"]) groups.push(row => String(row.pid) === String(options["-p"]));
-    if (options["-u"]) groups.push(row => row.user === options["-u"]);
-    if (options["-c"]) groups.push(row => row.command.startsWith(String(options["-c"])));
-    let rows = [...LSOF_ROWS];
-    if (groups.length) rows = rows.filter(row => flags.has("-a") ? groups.every(fn => fn(row)) : groups.some(fn => fn(row)));
-    if (flags.has("-t")) return ok(rows.map(row => String(row.pid)).filter((item, index, arr) => arr.indexOf(item) === index));
-    const numeric = flags.has("-n"), portNumeric = flags.has("-P");
-    const lines = ["COMMAND     PID USER       FD   TYPE   DEVICE NAME"];
-    rows.forEach(row => {
-      const displayName = !portNumeric ? row.name.replace(/:443(?=$|\s)/, ":https").replace(/:80(?=$|\s)/, ":http").replace(/:22(?=$|\s)/, ":ssh").replace(/:53(?=$|\s)/, ":domain") : row.name;
-      const host = numeric ? row.host : (row.host === "127.0.0.1" ? "localhost" : row.host);
-      lines.push(`${row.command.padEnd(11)} ${String(row.pid).padEnd(3)} ${row.user.padEnd(10)}  5u   ${row.type.padEnd(6)} 0,0 ${displayName.replace(row.host, host)}`);
+    if(options["-p"])groups.push(row=>String(row.pid)===String(options["-p"]));
+    if(options["-u"])groups.push(row=>row.user===options["-u"]);
+    if(options["-c"])groups.push(row=>row.command.startsWith(String(options["-c"])));
+    let rows=[...LSOF_ROWS];
+    if(groups.length)rows=rows.filter(row=>flags.has("-a")?groups.every(fn=>fn(row)):groups.some(fn=>fn(row)));
+    if(flags.has("-t"))return ok(rows.map(row=>String(row.pid)).filter((item,index,arr)=>arr.indexOf(item)===index));
+    const numeric=flags.has("-n"),portNumeric=flags.has("-P");
+    const lines=["COMMAND     PID USER       FD   TYPE   DEVICE NAME"];
+    rows.forEach(row=>{
+      const displayName=!portNumeric?row.name.replace(/:443(?=$|\s)/,":https").replace(/:80(?=$|\s)/,":http").replace(/:22(?=$|\s)/,":ssh").replace(/:53(?=$|\s)/,":domain"):row.name;
+      const host=numeric?row.host:(row.host==="127.0.0.1"?"localhost":row.host);
+      lines.push(`${row.command.padEnd(11)} ${String(row.pid).padEnd(3)} ${row.user.padEnd(10)}  5u   ${row.type.padEnd(6)} 0,0 ${displayName.replace(row.host,host)}`);
     });
-    if (!rows.length) lines.push("(no matching open files in fixture)");
-    if (flags.has("-a")) lines.push("Selection logic: AND across specified selection groups.");
-    else if (groups.length > 1) lines.push("Selection logic: OR across specified selection groups (default).");
-    lines.push(`Numeric host=${numeric}; numeric port=${portNumeric}; socket selector=${groups.length ? "active" : "none"}.`);
+    if(!rows.length)lines.push("(no matching open files in fixture)");
+    if(flags.has("-a"))lines.push("Selection logic: AND across specified selection groups.");
+    else if(groups.length>1)lines.push("Selection logic: OR across specified selection groups (default).");
+    lines.push(`Numeric host=${numeric}; numeric port=${portNumeric}; socket selector=${groups.length?"active":"none"}.`);
     return ok(lines.concat("[SIMULATION] Read-only fixture; no process or file descriptor was inspected."));
   }
 
@@ -1329,37 +1364,73 @@
     { unit: "logrotate.timer", load: "loaded", active: "inactive", sub: "dead", unitFileState: "enabled", description: "Log rotation timer", type: "timer" }
   ];
   function runSystemctl(rawArgs) {
-    const p = parsedCommand("systemctl", rawArgs);
-    if (p.error) return fail([...p.error, "도움말: help systemctl"]);
-    const { args, flags, options } = p;
-    const verb = args[0] || "list-units";
-    if (["start", "stop", "restart", "enable", "disable", "mask", "unmask", "daemon-reload"].includes(verb)) return fail([`systemctl ${verb}: 서비스 상태 변경은 안전상 비활성화되어 있습니다.`, "조회 전용: systemctl --failed · systemctl status nginx.service"]);
-    if (verb === "--failed") return ok(["  UNIT                 LOAD   ACTIVE SUB    DESCRIPTION", ...SYSTEM_UNITS.filter(row => row.active === "failed").map(row => `  ${row.unit.padEnd(20)} ${row.load} ${row.active} ${row.sub} ${row.description}`), "[SIMULATION] One failed-unit fixture."]);
-    if (verb === "status" || args[0] === "status") {
-      const name = args[1];
-      if (!name) return fail(["systemctl status: unit 이름이 필요합니다. 예: systemctl status nginx.service"]);
-      const unit = SYSTEM_UNITS.find(row => row.unit === name || row.unit === (name.includes(".") ? name : name + ".service"));
-      if (!unit) return fail([`systemctl: ${name}: fixture에 없는 unit입니다.`]);
-      const pidByUnit = { "sshd.service": 412, "nginx.service": 522, "app.service": 610, "systemd.service": 1 }; const pid = pidByUnit[unit.unit]; const pidLine = pid && unit.active === "active" ? [`   Main PID: ${pid} (sample)`] : []; return ok([`● ${unit.unit} - ${unit.description}`, `   Loaded: ${unit.load} (/usr/lib/systemd/system/${unit.unit}; static fixture)`, `   Active: ${unit.active} (${unit.sub})`, ...pidLine, "[SIMULATION] Unit status is synthetic; no systemctl process was run."]);
+    const p=parsedCommand("systemctl",rawArgs);
+    if(p.error)return fail([...p.error,"도움말: help systemctl"]);
+    const {args,flags,options}=p, verb=args[0]||"list-units";
+    if(["start","stop","restart","enable","disable","mask","unmask","daemon-reload","reload","kill","reboot","poweroff"].includes(verb))
+      return fail([`systemctl ${verb}: 서비스 상태 변경·시스템 제어는 읽기 전용 실습에서 비활성화되어 있습니다.`,"조회 예시: systemctl --failed · systemctl status nginx · systemctl is-active nginx"]);
+    const resolveUnit=name=>{
+      if(!name)return null;
+      const exact=SYSTEM_UNITS.find(row=>row.unit===name);
+      if(exact)return exact;
+      if(name.includes("."))return null;
+      return SYSTEM_UNITS.find(row=>row.unit===name+".service")||null;
+    };
+    if(["is-active","is-failed","is-enabled"].includes(verb)){
+      const names=args.slice(1);
+      if(!names.length)return fail([`systemctl ${verb}: 최소 하나의 unit 이름이 필요합니다.`]);
+      const results=[];let unknown=false;
+      for(const name of names){
+        const unit=resolveUnit(name);
+        if(!unit){results.push(verb==="is-enabled"?"not-found":"unknown");unknown=true;continue;}
+        if(verb==="is-active")results.push(unit.active);
+        else if(verb==="is-failed")results.push(unit.active==="failed"?"failed":"inactive");
+        else results.push(unit.unitFileState);
+      }
+      return unknown?fail(results):ok(results);
     }
-    if (verb === "list-unit-files") return ok(["UNIT FILE                 STATE", ...SYSTEM_UNITS.map(row => `${row.unit.padEnd(25)} ${row.unitFileState}`), "[SIMULATION] Unit-file inventory fixture."]);
-    if (verb === "show") {
-      const name = args[1];
-      const unit = SYSTEM_UNITS.find(row => row.unit === name || row.unit === (name && name.includes(".") ? name : name + ".service"));
-      if (!unit) return fail(["systemctl show: 존재하는 fixture unit 이름을 지정하세요."]);
-      return ok([`Id=${unit.unit}`, `LoadState=${unit.load}`, `ActiveState=${unit.active}`, `SubState=${unit.sub}`, `Description=${unit.description}`]);
+    if(verb==="--failed"||flags.has("--failed")){
+      const failed=SYSTEM_UNITS.filter(row=>row.active==="failed");
+      return ok(["  UNIT                 LOAD   ACTIVE SUB    DESCRIPTION",...failed.map(row=>`  ${row.unit.padEnd(20)} ${row.load} ${row.active} ${row.sub} ${row.description}`),"[SIMULATION] One failed-unit fixture."]);
     }
-    let rows = [...SYSTEM_UNITS];
-    if (flags.has("--failed")) rows = rows.filter(row => row.active === "failed");
-    if (!flags.has("--all") && !flags.has("--failed")) rows = rows.filter(row => row.active !== "inactive");
-    if (options["--type"]) rows = rows.filter(row => row.type === options["--type"]);
-    if (options["--state"]) rows = rows.filter(row => row.active === options["--state"]);
-    const lines = ["UNIT                    LOAD   ACTIVE   SUB       DESCRIPTION"];
-    rows.forEach(row => lines.push(`${row.unit.padEnd(23)} ${row.load.padEnd(6)} ${row.active.padEnd(8)} ${row.sub.padEnd(9)} ${row.description}`));
-    if (!rows.length) lines.push("0 loaded units listed.");
-    if (flags.has("--no-pager")) lines.push("Pager: disabled.");
-    if (flags.has("--full")) lines.push("Unit description width: untruncated.");
-    if (flags.has("--plain")) lines.push("Tree decoration: disabled.");
+    if(verb==="status"){
+      const name=args[1];
+      if(!name)return fail(["systemctl status: unit 이름이 필요합니다. 예: systemctl status nginx.service"]);
+      if(args.length>2)return fail(["systemctl status: 이 학습 프로필은 한 번에 unit 하나만 지원합니다."]);
+      const unit=resolveUnit(name);
+      if(!unit)return fail([`systemctl: ${name}: fixture에 없는 unit입니다.`]);
+      const pidByUnit={"sshd.service":412,"nginx.service":522,"systemd.service":1},pid=pidByUnit[unit.unit];
+      const pidLine=pid&&unit.active==="active"?[`   Main PID: ${pid} (sample)`]:[];
+      return ok([`● ${unit.unit} - ${unit.description}`,`   Loaded: ${unit.load} (/usr/lib/systemd/system/${unit.unit}; static fixture)`,`   Active: ${unit.active} (${unit.sub})`,...pidLine,"[SIMULATION] Unit status is synthetic; no systemctl process was run."]);
+    }
+    if(verb==="list-unit-files"){
+      let rows=[...SYSTEM_UNITS];
+      if(options["--type"])rows=rows.filter(row=>row.type===options["--type"]);
+      if(options["--state"])rows=rows.filter(row=>row.unitFileState===options["--state"]);
+      return ok(["UNIT FILE                 STATE",...rows.map(row=>`${row.unit.padEnd(25)} ${row.unitFileState}`),"[SIMULATION] Unit-file inventory fixture."]);
+    }
+    if(verb==="show"){
+      const name=args[1];
+      if(args.length>2)return fail(["systemctl show: 이 학습 프로필은 한 번에 unit 하나만 지원합니다."]);
+      const unit=resolveUnit(name);
+      if(!unit)return fail(["systemctl show: 존재하는 fixture unit 이름을 지정하세요."]);
+      return ok([`Id=${unit.unit}`,`LoadState=${unit.load}`,`ActiveState=${unit.active}`,`SubState=${unit.sub}`,`UnitFileState=${unit.unitFileState}`,`Description=${unit.description}`]);
+    }
+    if(!["list-units","list-sockets","list-timers"].includes(verb))
+      return fail([`systemctl: 지원하지 않는 조회 명령 '${verb}'. 지원: list-units, list-unit-files, status, show, is-active, is-failed, is-enabled`]);
+    let rows=[...SYSTEM_UNITS];
+    if(verb==="list-sockets")rows=rows.filter(row=>row.type==="socket");
+    if(verb==="list-timers")rows=rows.filter(row=>row.type==="timer");
+    if(flags.has("--failed"))rows=rows.filter(row=>row.active==="failed");
+    else if(!flags.has("--all"))rows=rows.filter(row=>row.active!=="inactive");
+    if(options["--type"])rows=rows.filter(row=>row.type===options["--type"]);
+    if(options["--state"])rows=rows.filter(row=>row.active===options["--state"]);
+    const lines=["UNIT                    LOAD   ACTIVE   SUB       DESCRIPTION"];
+    rows.forEach(row=>lines.push(`${row.unit.padEnd(23)} ${row.load.padEnd(6)} ${row.active.padEnd(8)} ${row.sub.padEnd(9)} ${row.description}`));
+    if(!rows.length)lines.push("0 loaded units listed.");
+    if(flags.has("--no-pager"))lines.push("Pager: disabled.");
+    if(flags.has("--full"))lines.push("Unit description width: untruncated.");
+    if(flags.has("--plain"))lines.push("Tree decoration: disabled.");
     return ok(lines.concat("[SIMULATION] Static unit inventory; no service state was changed."));
   }
 
