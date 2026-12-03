@@ -543,6 +543,28 @@
       if (flags.has("-s")) return ok(["Protocol statistics (SIMULATION)", flags.has("-6") ? "IPv6: InReceives 4200 · InDelivers 4188 · errors 0" : flags.has("-4") ? "IPv4: InReceives 18000 · InDelivers 17980 · errors 0" : "Ip: Forwarding 0 · InReceives 18000 · InDelivers 17980", "TCP: active opens 42 · failed attempts 3 · segments received 1820", "UDP: datagrams received 91 · no socket 2 · errors 0"]);
     }
     let rows = familyFiltered(SOCKETS);
+    if (command === "ss" && args.length) {
+      for (let pos = 0; pos < args.length;) {
+        const token = String(args[pos]).toLowerCase();
+        if (token === "state") {
+          const stateMap = { established: "ESTAB", estab: "ESTAB", listening: "LISTEN", listen: "LISTEN", unconnected: "UNCONN", unconn: "UNCONN", all: "ALL" };
+          const wanted = stateMap[String(args[pos + 1] || "").toLowerCase()];
+          if (!wanted) return fail(["ss: unsupported state filter"]);
+          if (wanted !== "ALL") rows = rows.filter(row => row.state === wanted);
+          pos += 2; continue;
+        }
+        if (token === "dport" || token === "sport") {
+          const operator = args[pos + 1], portMatch = /^:?([0-9]{1,5})$/.exec(String(args[pos + 2] || ""));
+          if (!["=", "=="].includes(operator) || !portMatch) return fail(["ss: port filter syntax is dport = :PORT or sport = :PORT"]);
+          const field = token === "dport" ? "peer" : "local", port = portMatch[1];
+          rows = rows.filter(row => row[field].endsWith(":" + port) || row[field].endsWith(":" + port + "*"));
+          pos += 3; continue;
+        }
+        return fail(["ss: unsupported filter expression: " + args.slice(pos).join(" ")]);
+      }
+    } else if (command === "netstat" && args.length) {
+      return fail(["netstat: unexpected positional arguments: " + args.join(" ")]);
+    }
     const protoFlags = ["-t", "-u", "-x", "-w"].filter(flag => flags.has(flag));
     if (protoFlags.length) {
       const protoSet = new Set(protoFlags.map(flag => ({ "-t": "tcp", "-u": "udp", "-x": "unix", "-w": "raw" })[flag]));
@@ -682,7 +704,8 @@
     const lines = [`traceroute to ${targetInfo.target} (${flags.has("-6") ? "2001:db8::10" : LAB_IP}), ${max} hops max, ${probes} probes per hop · ${mode} · SIMULATION`];
     for (let index = 0; index < available.length; index++) {
       const hop = available[index];
-      const address = flags.has("-n") ? hop.ip : `${hop.name} (${hop.ip})`;
+      const hopIp = flags.has("-6") ? ["2001:db8::1", "2001:db8:1::1", "2001:db8:2::10", "2001:db8:3::5", "2001:db8::10"][first + index - 2] || "2001:db8::10" : hop.ip;
+      const address = flags.has("-n") ? hopIp : `${hop.name} (${hopIp})`;
       const times = Array.from({ length: probes }, (_, i) => `${hop.time[i % hop.time.length].toFixed(2)} ms`);
       lines.push(`${String(first + index).padStart(2)}  ${address}  ${times.join("  ")}`);
     }
