@@ -319,3 +319,28 @@ GitHub Actions에서 JavaScript 문법 검사와 `tests/compatibility-smoke.js` 
 ### 남은 제한
 
 Nmap의 기본 top-1000 포트 목록과 포트 빈도, 모든 서비스 명칭·와일드카드·생략 범위, 서비스 프로브 매칭 DB는 실제 Nmap 데이터베이스와 같지 않다. 현재 대상은 문서용 주소 `192.0.2.10`이며, Nmap 출력의 포트·서비스·버전 값은 학습용 fixture다. 실제 네트워크 패킷이나 외부 서버의 결과를 가져오지 않는다.
+
+## 11. 2026-12-03 v12 호환성 수정 브랜치
+
+### 반영한 수정
+
+- **Nmap:** TCP+UDP를 함께 선택할 때 TCP ACK/Window/FIN 계열 상태 해석을 TCP 행에만 적용하고 UDP fixture 결과는 보존한다.
+- **lsof:** 결합형 및 분리형 -i 선택자를 직접 파싱한다. 프로토콜, 주소 계열, 호스트, 포트 조건을 fixture 행에 적용한다.
+- **systemctl:** is-active, is-failed, is-enabled을 별도 처리하고 list-unit-files --state는 UnitFileState에 필터링한다.
+- **ufw:** app list와 app info의 읽기 전용 fixture를 제공하고 변경 명령은 거부한다.
+- **grep:** no-match는 종료 상태 1에 해당하는 오류 플래그로 구분하고, -c는 0을 출력하며, -q는 일치가 있으면 파일 오류가 함께 있어도 성공으로 처리한다.
+- **ip:** address/link의 show dev IFACE 필터를 적용하고, address/link의 잘못된 get 동작을 거부한다.
+- **테스트:** 새 동작을 runtime-regression.js와 compatibility-smoke.js에 반영했다.
+
+### 최신 자동 검사
+
+GitHub Actions의 validate 작업에서 JavaScript 구문 검사, 메뉴 예제 96개, 등록 옵션 407개 단독 실행, 도구별 추가 회귀 검사, source smoke 검사가 통과했다.
+
+### 아직 완전히 같지 않은 부분
+
+- HACKHUB은 실행 파일이 아니라 고정 fixture를 출력하는 브라우저 시뮬레이터다. 실제 Nmap/Linux/curl/ss 등을 대체하지 않는다.
+- Nmap의 기본 top-1000 데이터, 서비스 탐지 DB, 포트 이름 wildcard 및 모든 포트 표현식은 구현된 부분집합만 제공한다.
+- ip, ss, netstat, traceroute, DNS, HTTP, 로그, 프로세스, systemd, firewall 결과는 실제 호스트에서 수집되지 않는다.
+- grep의 BRE/ERE는 제한된 호환 계층이며 GNU grep 정규식 엔진 전체와 같지 않다.
+- 미지원 옵션 조합은 실제 프로그램처럼 동작한다고 가장하지 않고, 향후 명시적으로 오류 처리하거나 help에 지원 범위를 표시해야 한다.
+- 모바일·브라우저 UI E2E 및 실제 Linux 배포판별 비교 테스트는 아직 수행하지 않았다.
