@@ -704,7 +704,7 @@
     const lines = [`traceroute to ${targetInfo.target} (${flags.has("-6") ? "2001:db8::10" : LAB_IP}), ${max} hops max, ${probes} probes per hop · ${mode} · SIMULATION`];
     for (let index = 0; index < available.length; index++) {
       const hop = available[index];
-      const hopIp = flags.has("-6") ? ["2001:db8::1", "2001:db8:1::1", "2001:db8:2::10", "2001:db8:3::5", "2001:db8::10"][first + index - 2] || "2001:db8::10" : hop.ip;
+      const hopIp = flags.has("-6") ? ["2001:db8::1", "2001:db8:1::1", "2001:db8:2::10", "2001:db8:3::5", "2001:db8::10"][first + index - 1] || "2001:db8::10" : hop.ip;
       const address = flags.has("-n") ? hopIp : `${hop.name} (${hopIp})`;
       const times = Array.from({ length: probes }, (_, i) => `${hop.time[i % hop.time.length].toFixed(2)} ms`);
       lines.push(`${String(first + index).padStart(2)}  ${address}  ${times.join("  ")}`);
