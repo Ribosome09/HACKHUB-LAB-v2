@@ -1221,10 +1221,12 @@
     if (flags.has("-a") && !flags.has("-x") && !all) rows = rows.filter(row => row.tty !== "?" && !row.sessionLeader);
     if (flags.has("-x") && !flags.has("-a") && !all) rows = rows.filter(row => row.tty === "?" || row.tty === "pts/0");
     if (options["--sort"]) {
-      const key = options["--sort"];
-      if (!["pid", "%cpu", "%mem"].includes(key)) return fail([`ps: 지원하지 않는 sort key '${key}'`]);
+      const rawKey = String(options["--sort"]);
+      const descending = rawKey.startsWith("-");
+      const key = rawKey.replace(/^[+-]/, "");
+      if (!["pid", "%cpu", "%mem"].includes(key)) return fail(["ps: unsupported sort key " + rawKey]);
       const field = key === "%cpu" ? "cpu" : key === "%mem" ? "mem" : "pid";
-      rows.sort((a,b) => field === "pid" ? a[field] - b[field] : b[field] - a[field]);
+      rows.sort((a,b) => (descending ? -1 : 1) * (a[field] - b[field]));
     }
     const cols = String(options["-o"] || (bsd ? "user,pid,%cpu,%mem,tty,stat,comm" : flags.has("-f") ? "uid,pid,ppid,c,stime,tty,time,cmd" : all ? "pid,tty,stat,time,comm" : "pid,tty,stat,time,comm")).split(",").map(x => x.trim());
     const aliases = { c: "cpu", pcpu: "cpu", "%cpu": "cpu", pmem: "mem", "%mem": "mem", args: "command", cmd: "command", comm: "command", uid: "user" };
@@ -1285,12 +1287,12 @@
   }
 
   const SYSTEM_UNITS = [
-    { unit: "nginx.service", load: "loaded", active: "active", sub: "running", description: "A high performance web server", type: "service" },
-    { unit: "sshd.service", load: "loaded", active: "active", sub: "running", description: "OpenSSH server daemon", type: "service" },
-    { unit: "legacy-sync.service", load: "loaded", active: "failed", sub: "failed", description: "Unapproved sample service metadata", type: "service" },
-    { unit: "app.socket", load: "loaded", active: "active", sub: "listening", description: "Application socket", type: "socket" },
-    { unit: "multi-user.target", load: "loaded", active: "active", sub: "active", description: "Multi-user system", type: "target" },
-    { unit: "logrotate.timer", load: "loaded", active: "inactive", sub: "dead", description: "Log rotation timer", type: "timer" }
+    { unit: "nginx.service", load: "loaded", active: "active", sub: "running", unitFileState: "enabled", description: "A high performance web server", type: "service" },
+    { unit: "sshd.service", load: "loaded", active: "active", sub: "running", unitFileState: "enabled", description: "OpenSSH server daemon", type: "service" },
+    { unit: "legacy-sync.service", load: "loaded", active: "failed", sub: "failed", unitFileState: "disabled", description: "Unapproved sample service metadata", type: "service" },
+    { unit: "app.socket", load: "loaded", active: "active", sub: "listening", unitFileState: "static", description: "Application socket", type: "socket" },
+    { unit: "multi-user.target", load: "loaded", active: "active", sub: "active", unitFileState: "static", description: "Multi-user system", type: "target" },
+    { unit: "logrotate.timer", load: "loaded", active: "inactive", sub: "dead", unitFileState: "enabled", description: "Log rotation timer", type: "timer" }
   ];
   function runSystemctl(rawArgs) {
     const p = parsedCommand("systemctl", rawArgs);
@@ -1302,13 +1304,13 @@
     if (verb === "status" || args[0] === "status") {
       const name = args[1];
       if (!name) return fail(["systemctl status: unit 이름이 필요합니다. 예: systemctl status nginx.service"]);
-      const unit = SYSTEM_UNITS.find(row => row.unit === name);
+      const unit = SYSTEM_UNITS.find(row => row.unit === name || row.unit === (name.includes(".") ? name : name + ".service"));
       if (!unit) return fail([`systemctl: ${name}: fixture에 없는 unit입니다.`]);
       const pidByUnit = { "sshd.service": 412, "nginx.service": 522, "app.service": 610, "systemd.service": 1 }; const pid = pidByUnit[unit.unit]; const pidLine = pid && unit.active === "active" ? [`   Main PID: ${pid} (sample)`] : []; return ok([`● ${unit.unit} - ${unit.description}`, `   Loaded: ${unit.load} (/usr/lib/systemd/system/${unit.unit}; static fixture)`, `   Active: ${unit.active} (${unit.sub})`, ...pidLine, "[SIMULATION] Unit status is synthetic; no systemctl process was run."]);
     }
-    if (verb === "list-unit-files") return ok(["UNIT FILE                 STATE", ...SYSTEM_UNITS.map(row => `${row.unit.padEnd(25)} ${row.active === "active" ? "enabled" : row.active === "failed" ? "static" : "disabled"}`), "[SIMULATION] Unit-file inventory fixture."]);
+    if (verb === "list-unit-files") return ok(["UNIT FILE                 STATE", ...SYSTEM_UNITS.map(row => `${row.unit.padEnd(25)} ${row.unitFileState}`), "[SIMULATION] Unit-file inventory fixture."]);
     if (verb === "show") {
-      const name = args[1]; const unit = SYSTEM_UNITS.find(row => row.unit === name);
+      const unit = SYSTEM_UNITS.find(row => row.unit === name || row.unit === (name.includes(".") ? name : name + ".service"));
       if (!unit) return fail(["systemctl show: 존재하는 fixture unit 이름을 지정하세요."]);
       return ok([`Id=${unit.unit}`, `LoadState=${unit.load}`, `ActiveState=${unit.active}`, `SubState=${unit.sub}`, `Description=${unit.description}`]);
     }
@@ -1494,6 +1496,7 @@
       return ok(state.history.map((line, index) => `${String(index + 1).padStart(4, " ")}  ${line}`).concat(state.history.length ? [] : ["(명령 기록이 없습니다.)"]));
     }
     if (command === "cd") {
+      if (args.length > 1) return fail(["cd: too many arguments"]);
       const target = args[0] || (white ? "/home/analyst" : "/home/learner");
       if (target === "-") {
         if (!state.previousCwd) return fail(["cd: 이전 디렉터리 기록이 없습니다."]);
