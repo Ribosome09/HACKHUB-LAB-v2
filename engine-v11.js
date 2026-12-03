@@ -771,7 +771,7 @@
       "0.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa": "training-target.local."
     };
     const answers = type === "PTR" ? (ptrByReverseName[name] ? [ptrByReverseName[name]] : []) : (DNS_RECORDS[type] || []);
-    if (flags.has("+short")) return ok([...answers, "[SIMULATION] Short answer from the local DNS fixture; no DNS query sent."]);
+    if (flags.has("+short")) return ok(answers);
     const lines = [];
     if (!flags.has("+noall")) lines.push(`; <<>> DiG HACKHUB LAB <<>> ${name} ${type}`, `;; global options: ${flags.has("+tcp") ? "+tcp" : "+notcp"}`, `;; QUESTION SECTION:`, `;${name}.\tIN\t${type}`);
     if (!flags.has("+noall") || flags.has("+answer")) {
@@ -860,7 +860,10 @@
     const p = parsedCommand("curl", rawArgs);
     if (p.error) return fail([...p.error, "사용법: curl [OPTIONS] URL"]);
     const { args, flags, options } = p;
-    const url = args.find(item => /^https?:\/\//.test(item));
+    const urls = args.filter(item => item.startsWith("http://") || item.startsWith("https://"));
+    if (!urls.length) return fail(["curl: URL이 필요합니다."]);
+    if (urls.length > 1) return fail(["curl: 이 학습 fixture는 한 번에 URL 하나만 지원합니다."]);
+    const url = urls[0];
     if (!url) return fail(["curl: URL이 필요합니다. 예: curl -I https://training-target.local"]);
     let parsedUrl;
     try { parsedUrl = new URL(url); } catch { return fail([`curl: 잘못된 URL '${url}'`]); }
@@ -975,7 +978,7 @@
     rows = rows.slice(0, limit);
     const format = String(options["-o"] || "short");
     if (!["short", "json", "cat", "verbose"].includes(format)) return fail([`journalctl: 지원하지 않는 출력 형식 '${format}'`]);
-    if (format === "json") return ok(rows.map(row => JSON.stringify({ MESSAGE: row.text, PRIORITY: row.priority, UNIT: row.unit, _BOOT_ID: "TRAINING-BOOT-001" })).concat("[SIMULATION] No system journal was queried."));
+    if (format === "json") return ok(rows.map(row => JSON.stringify({ MESSAGE: row.text, PRIORITY: row.priority, UNIT: row.unit, _BOOT_ID: "TRAINING-BOOT-001" })));
     if (format === "cat") return ok(rows.map(row => row.text).concat("[SIMULATION] MESSAGE-only view; no system journal was queried."));
     const header = `-- Logs: unit=${options["-u"] || "all"} · priority=${options["-p"] || "all"} · since=${options["--since"] || "all"} · until=${options["--until"] || "now"} --`;
     const formatted = rows.map(row => format === "verbose" ? `${row.time} training ${row.text}\n    PRIORITY=${row.priority} UNIT=${row.unit}` : `${row.time} training ${row.text}`);
