@@ -159,9 +159,10 @@
     ];
     const missing = prerequisites(required);
     if (missing.length) return fail(["vuln-review: 모든 기초 점검이 완료된 뒤 후보를 분류할 수 있습니다.", `남은 단계: ${missing.join(" → ")}`]);
+    const profileError = validateValue(options["--profile"], ["baseline", "owasp"], "--profile");
     const categoryError = validateValue(options["--category"], ["web", "auth", "service", "tls"], "--category");
     const severityError = validateValue(options["--severity"], ["low", "medium", "high", "critical"], "--severity");
-    if (categoryError || severityError) return fail([categoryError || severityError]);
+    if (profileError || categoryError || severityError) return fail([profileError || categoryError || severityError]);
     const findings = Object.entries(CANDIDATES).filter(([, item]) => (!options["--category"] || item.category === options["--category"]) && (!options["--severity"] || item.severity === options["--severity"]));
     a.vulnerabilityReviewed = true;
     const profile = String(options["--profile"] || "baseline").toLowerCase();
@@ -182,8 +183,9 @@
     const id = options["--finding"];
     if (!id || !CANDIDATES[id]) return fail(["evidence-collect: 알려진 후보 ID가 필요합니다.", "사용 가능: WEB-001, AUTH-001, SVC-001, TLS-001"]);
     const source = options["--source"] || CANDIDATES[id].source;
+    if (source !== CANDIDATES[id].source) return fail([`${id}: expected evidence source is ${CANDIDATES[id].source}; mismatched sources are not accepted.`]);
     if (!["headers", "config", "logs"].includes(source)) return fail(["--source는 headers, config, logs 중 하나여야 합니다."]);
-    const record = { id, source, redacted: flags.has("--redact"), timestamp: "2026-11-30T09:30:00+09:00", digest: `SHA256:TRAINING-${id}` };
+    const record = { id, source, redacted: flags.has("--redact"), timestamp: new Date().toISOString(), digest: `SHA256:TRAINING-${id}` };
     d.evidence.set(id, record);
     a.evidenceCollected = d.evidence.size > 0;
     return ok([
@@ -258,7 +260,7 @@
     if (check !== expected) return fail([`${id}: 이 finding의 대응 점검은 '${expected}'입니다. --check ${expected}를 사용하세요.`]);
     const result = { id, check, status: "fixture-passed", regression: flags.has("--regression"), timestamp: new Date().toISOString(), evidenceType: "synthetic-clean-fixture" };
     d.retests.set(id, result);
-    finding.status = "remediated-in-training-fixture";
+    finding.status = "reference-fixture-match-only";
     a.retestPassed = [...d.findings.keys()].every(key => d.retests.get(key)?.status === "fixture-passed");
     return ok([
       `[RETEST] ${id}`,
