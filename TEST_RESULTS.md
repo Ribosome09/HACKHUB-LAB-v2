@@ -1,41 +1,39 @@
-# HACKHUB LAB v11 — 현재 테스트 결과
+# HACKHUB LAB v11 — 테스트 결과
 
-검사 기준일: 2026-12-03
+검사 기준: 2026-12-03
 
-## GitHub Actions 자동 검사
+## 자동 검사
 
-- `node --check script.js` — PASS
-- `node --check engine-v11.js` — PASS
-- `node --check workflow-v11.js` — PASS
-- `node --check tests/compatibility-smoke.js` — PASS
-- `node tests/compatibility-smoke.js` — PASS
-- GitHub Pages 배포 — PASS
+GitHub Actions는 다음을 실행합니다.
 
-검사 실행: [GitHub Actions](https://github.com/Ribosome09/HACKHUB-LAB-v2/actions)
+- `node --check script.js`
+- `node --check engine-v11.js`
+- `node --check workflow-v11.js`
+- `node --check tests/runtime-regression.js`
+- `node --check tests/compatibility-smoke.js`
+- `node tests/runtime-regression.js`
+- `node tests/compatibility-smoke.js`
+- GitHub Pages 배포
 
-## 검사 범위
+## runtime-regression 검사 범위
 
-현재 자동 검사는 다음 항목의 소스 회귀 여부와 문법을 확인한다.
+- 화이트햇·블랙햇 메뉴의 등록 명령 예제를 앱의 실제 `runSimulatedCommand` 함수에 전달
+- 명령 실행 중 예외 발생 여부, 결과 구조, 알 수 없는 명령으로 잘못 분류되는지 검사
+- Nmap·ping·traceroute·DNS 조회에서 훈련 대상 IP가 동일하게 표시되는지 검사
+- ip JSON 출력의 파싱 가능 여부
+- dig `+short`, journalctl `-o cat`의 데이터 전용 출력
+- curl silent 실패, grep 파일 오류, netstat 잘못된 인수, cd 다중 인수 오류 처리
+- 모든 출력은 가상 fixture를 사용하며 실제 네트워크나 OS에 접근하지 않음
 
-- ip 옵션 재귀 처리 제거 및 JSON 출력
-- Nmap TCP/UDP 조합, IP 프로토콜 번호 선택, 포트 지정자
-- ss 상태·포트 필터
-- curl 실패 상태와 다중 URL 제한
-- dig +short 출력
-- grep 패턴·파일 인수와 오류 상태
-- df 다중 경로 선택
-- IPv6 traceroute fixture
-- ps 정렬 방향, systemctl 상태 메타데이터
-- 셸 다중 경로 처리
-- 워크플로 재점검·증거·프로필 검증
+## compatibility-smoke 검사 범위
+
+옵션 파서와 최근 수정 구간의 소스 회귀 조건을 확인합니다. 이 검사는 문자열·코드 구조를 확인하는 smoke test이며 전체 의미 검증은 아닙니다.
 
 ## 중요 제한
 
-이 테스트는 정적 검사와 브라우저 시뮬레이터의 회귀 확인용 smoke test다. 실제 Nmap, Linux 커널, iproute2, curl, GNU grep, systemd를 실행하지 않으며 실제 네트워크 패킷도 보내지 않는다.
+테스트 PASS는 등록된 대표 입력과 검사 항목이 통과했다는 의미입니다. 모든 Linux 옵션 조합, 모든 버전별 동작, 실제 Chrome/Edge/모바일 렌더링, 실제 운영체제와의 완전한 동일성을 보증하지 않습니다. HACKHUB LAB은 계속해서 고정된 합성 데이터만 처리하는 학습용 시뮬레이터입니다.
 
-따라서 PASS는 **현재 추가된 검사 항목이 통과했다는 뜻**이지, 실제 도구의 전체 옵션과 완전히 동일하거나 모든 브라우저 동작이 검증되었다는 뜻은 아니다. 전체 명령·옵션 조합, 모바일 브라우저의 키보드/스크롤, 실제 도구 버전별 차이는 별도 테스트가 필요하다.
-
-## 로컬 재실행
+## 로컬 실행
 
 Node.js 22 이상에서 저장소 루트 기준:
 
@@ -43,6 +41,10 @@ Node.js 22 이상에서 저장소 루트 기준:
 node --check script.js
 node --check engine-v11.js
 node --check workflow-v11.js
+node --check tests/runtime-regression.js
 node --check tests/compatibility-smoke.js
+node tests/runtime-regression.js
 node tests/compatibility-smoke.js
 ```
+
+실행 결과를 확인한 뒤 GitHub Actions의 배포 성공 여부도 확인하세요.
