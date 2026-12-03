@@ -1365,7 +1365,7 @@
     if (flags.has("-a") || flags.has("-b")) rows.push("system boot  2026-11-18 06:16");
     if (flags.has("-a") || flags.has("-r")) rows.push("run-level 5  2026-11-18 06:16");
     if (flags.has("-a") || flags.has("-d")) rows.push("LOGIN      tty1     2026-11-18 06:16  dead process (sample)");
-    if (eventOnly) return ok(rows.concat("[SIMULATION] Session fixture only; no live login database was queried."));
+    if (eventOnly) return ok([...(flags.has("-H") ? ["NAME       LINE         TIME"] : []), ...rows, "[SIMULATION] Session fixture only; no live login database was queried."]);
 
     let selected = sessions;
     if (flags.has("-m")) selected = sessions.slice(0, 1); // current terminal fixture
