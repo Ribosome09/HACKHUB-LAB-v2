@@ -1304,7 +1304,7 @@
       if (!name) return fail(["systemctl status: unit 이름이 필요합니다. 예: systemctl status nginx.service"]);
       const unit = SYSTEM_UNITS.find(row => row.unit === name);
       if (!unit) return fail([`systemctl: ${name}: fixture에 없는 unit입니다.`]);
-      return ok([`● ${unit.unit} - ${unit.description}`, `   Loaded: ${unit.load} (/usr/lib/systemd/system/${unit.unit}; static fixture)`, `   Active: ${unit.active} (${unit.sub})`, "   Main PID: 522 (sample)", "[SIMULATION] Unit status is synthetic; no systemctl process was run."]);
+      const pidByUnit = { "sshd.service": 412, "nginx.service": 522, "app.service": 610, "systemd.service": 1 }; const pid = pidByUnit[unit.unit]; const pidLine = pid && unit.active === "active" ? [`   Main PID: ${pid} (sample)`] : []; return ok([`● ${unit.unit} - ${unit.description}`, `   Loaded: ${unit.load} (/usr/lib/systemd/system/${unit.unit}; static fixture)`, `   Active: ${unit.active} (${unit.sub})`, ...pidLine, "[SIMULATION] Unit status is synthetic; no systemctl process was run."]);
     }
     if (verb === "list-unit-files") return ok(["UNIT FILE                 STATE", ...SYSTEM_UNITS.map(row => `${row.unit.padEnd(25)} ${row.active === "active" ? "enabled" : row.active === "failed" ? "static" : "disabled"}`), "[SIMULATION] Unit-file inventory fixture."]);
     if (verb === "show") {
