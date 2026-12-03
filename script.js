@@ -565,7 +565,7 @@ const OPTION_CATALOG = {
   systemctl: [
     OPT("--failed", "실패 상태의 유닛 표시"), OPT("--all", "비활성 유닛을 포함한 전체 목록"),
     OPT("--type", "유닛 종류 필터", "TYPE", ["service", "socket", "target", "timer"]),
-    OPT("--state", "상태 필터", "STATE", ["active", "failed", "inactive"]), OPT("--no-pager", "페이지 뷰어 사용 안 함"),
+    OPT("--state", "list-units의 active state 또는 list-unit-files의 enablement state 필터", "STATE", ["active", "failed", "inactive", "enabled", "disabled", "static", "masked"]), OPT("--no-pager", "페이지 뷰어 사용 안 함"),
     OPT("--full", "잘리지 않은 설명 표시"), OPT("--plain", "장식 없이 목록 표시")
   ],
   last: [OPT("-n", "표시할 로그인 기록 수", "COUNT", ["5", "10", "20"]), OPT("-a", "호스트명과 사용자명을 마지막 열에 표시"), OPT("-F", "전체 필드 표시"), OPT("-x", "시스템 종료 기록 포함"), OPT("-w", "전체 사용자명·도메인 표시")],
@@ -703,7 +703,11 @@ function parseCommandOptions(command, rawArgs) {
       }
     }
     // lsof의 -i는 인수 없이도 유효하며 -iTCP:443 같은 결합형 필터도 허용합니다.
-    if (command === "lsof" && /^-i(?:TCP|UDP)?(?::[0-9,*-]+)?$/i.test(original)) {
+    if (command === "lsof" && original === "-i" && i + 1 < args.length && /^(?:[46])?(?:(?:TCP|UDP))?(?:@[^:]+)?(?::[0-9,*-]+)?$/i.test(args[i + 1])) {
+      const lsofDef = aliases.get("-i");
+      if (lsofDef) { pushOption(lsofDef, args[++i]); continue; }
+    }
+    if (command === "lsof" && /^-i(?:[46])?(?:TCP|UDP)?(?:@[^:]+)?(?::[0-9,*-]+)?$/i.test(original)) {
       const lsofDef = aliases.get("-i");
       if (lsofDef) { pushOption(lsofDef, original.length > 2 ? original.slice(2) : true); continue; }
     }
@@ -1413,38 +1417,77 @@ function runSimulatedCommandCore(raw, white) {
     return ok([...output, `# grep pattern=${pattern} · flags=${getOptionSummary(parsed)} · context -${before}/+${after} · ${pathArg}`]);
   }
   if (command === "ufw") {
-    const action = (args[0] || "status").toLowerCase();
-    const sub = args[1] || "";
-    if (["enable", "disable", "reset", "allow", "deny", "reject", "limit", "delete", "insert", "route"].includes(action)) return fail([`ufw ${action}: 실제 방화벽 변경은 비활성화되어 있습니다.`, "조회 예시: ufw status verbose · ufw show added"]);
-    if (action === "version") return ok(["ufw 0.36 (HACKHUB fixture)"]);
-    if (action === "show" && sub === "added") return ok(["Added user rules (SIMULATION):", "ufw allow 80/tcp", "ufw allow 443/tcp"]);
-    if (action !== "status" && action !== "show" && action !== "app") return fail(["조회 전용: ufw status [verbose|numbered], ufw show added, ufw version"]);
-    const lines = ["Status: active (SIMULATION)", "Logging: on (low)", "Default: deny (incoming), allow (outgoing)", "22/tcp ALLOW IN 192.0.2.0/24", "80/tcp ALLOW IN Anywhere", "443/tcp ALLOW IN Anywhere"];
-    if (sub === "numbered") return ok(["Status: active (SIMULATION)", "[ 1] 22/tcp ALLOW IN 192.0.2.0/24", "[ 2] 80/tcp ALLOW IN Anywhere", "[ 3] 443/tcp ALLOW IN Anywhere"]);
-    if (sub === "verbose") lines.splice(2, 0, "Default: deny (incoming), allow (outgoing), disabled (routed)", "New profiles: skip");
-    if (flags.has("--dry-run")) lines.unshift("[DRY RUN] 조회 결과만 표시합니다. 정책 변경은 실행하지 않습니다.");
+    const action=(args[0]||"status").toLowerCase(),sub=(args[1]||"").toLowerCase();
+    if(["enable","disable","reset","allow","deny","reject","limit","delete","insert","route"].includes(action)||(action==="app"&&["update","default"].includes(sub)))
+      return fail([`ufw ${action} ${sub}: 실제 방화벽·프로필 변경은 읽기 전용 실습에서 비활성화되어 있습니다.`,"조회 예시: ufw status verbose · ufw app list · ufw show added"]);
+    if(action==="version"&&args.length===1)return ok(["ufw 0.36 (HACKHUB compatibility label; not an installed version)"]);
+    if(action==="show"&&sub==="added"&&args.length===2)return ok(["Added user rules (SIMULATION):","ufw allow 80/tcp","ufw allow 443/tcp"]);
+    if(action==="app"){
+      const profiles={
+        OpenSSH:{title:"OpenSSH",ports:"22/tcp",description:"Secure shell server profile (sample)"},
+        "Nginx Full":{title:"Nginx Full",ports:"80,443/tcp",description:"HTTP and HTTPS web server profile (sample)"},
+        "Nginx HTTP":{title:"Nginx HTTP",ports:"80/tcp",description:"HTTP web server profile (sample)"}
+      };
+      if(sub==="list"&&args.length===2)return ok(["Available applications:",...Object.keys(profiles).map(name=>`  ${name}`),"[SIMULATION] Static application profile catalogue."]);
+      if(sub==="info"&&args.length===3){
+        const profile=profiles[args[2]];
+        if(!profile)return fail([`ufw app info: 알 수 없는 fixture profile '${args[2]}'`]);
+        return ok([`Profile: ${profile.title}`,`Title: ${profile.title}`,`Ports: ${profile.ports}`,`Description: ${profile.description}`,"[SIMULATION] Profile metadata only; no firewall rule was changed."]);
+      }
+      return fail(["조회 전용 지원: ufw app list · ufw app info PROFILE","app update/default 등 프로필 변경 명령은 비활성화되어 있습니다."]);
+    }
+    if(action==="show"&&sub!=="added")return fail(["ufw show: 이 학습 프로필은 'show added'만 지원합니다."]);
+    if(action!=="status"&&action!=="show")return fail(["조회 전용: ufw status [verbose|numbered], ufw app list, ufw app info PROFILE, ufw show added, ufw version"]);
+    if(action==="status"&&!(["","verbose","numbered"].includes(sub)))return fail([`ufw status: 지원하지 않는 표시 형식 '${sub}'`]);
+    if(action==="status"&&args.length>2)return fail(["ufw status: 이 학습 프로필은 표시 형식 하나만 받습니다."]);
+    const lines=["Status: active (SIMULATION)","Logging: on (low)","Default: deny (incoming), allow (outgoing)","22/tcp ALLOW IN 192.0.2.0/24","80/tcp ALLOW IN Anywhere","443/tcp ALLOW IN Anywhere"];
+    if(sub==="numbered")return ok(["Status: active (SIMULATION)","[ 1] 22/tcp ALLOW IN 192.0.2.0/24","[ 2] 80/tcp ALLOW IN Anywhere","[ 3] 443/tcp ALLOW IN Anywhere"]);
+    if(sub==="verbose")lines.splice(2,0,"Default: deny (incoming), allow (outgoing), disabled (routed)","New profiles: skip");
+    if(flags.has("--dry-run"))lines.unshift("[DRY RUN] 조회 결과만 표시합니다. 정책 변경은 실행하지 않습니다.");
     return ok(lines);
   }
   if (command === "iptables") {
-    const listing = flags.has("-L") || args[0] === "-L";
-    const rulesMode = flags.has("-S") || args[0] === "-S" || (!listing && !flags.has("-C"));
-    const table = options["-t"] || "filter";
-    const chain = args.find(item => !item.startsWith("-")) || "INPUT";
-    if (args.some(item => !["INPUT", "OUTPUT", "FORWARD", "-L", "-S"].includes(item) && !item.startsWith("-"))) return fail(["iptables는 조회 예시로 -L [CHAIN] 또는 -S [CHAIN]을 지원합니다."]);
-    let rules = [
-      { chain: "INPUT", rule: "ACCEPT tcp -- 0.0.0.0/0 0.0.0.0/0 tcp dpt:443", packets: 1820, bytes: 221000 },
-      { chain: "INPUT", rule: "ACCEPT tcp -- 0.0.0.0/0 0.0.0.0/0 tcp dpt:80", packets: 940, bytes: 107000 },
-      { chain: "OUTPUT", rule: "ACCEPT all -- 0.0.0.0/0 0.0.0.0/0", packets: 1220, bytes: 88000 },
-      { chain: "FORWARD", rule: "DROP all -- 0.0.0.0/0 0.0.0.0/0", packets: 0, bytes: 0 }
-    ];
-    if (args.includes("INPUT") || args.includes("OUTPUT") || args.includes("FORWARD")) rules = rules.filter(row => row.chain === chain);
-    if (rulesMode) return ok([`# table ${table} · rules format`, "-P INPUT DROP", "-P FORWARD DROP", "-P OUTPUT ACCEPT", ...rules.map(row => `-A ${row.chain} ${row.rule}`), "[SIMULATION] Rules are read-only fixture data."]);
-    const lines = [`Chain ${chain} (policy ${chain === "INPUT" || chain === "FORWARD" ? "DROP" : "ACCEPT"})`];
-    if (flags.has("-v")) lines.push(`verbose listing · table=${table} · numeric=${flags.has("-n") ? "yes" : "no"}`);
-    if (flags.has("--line-numbers")) lines.push("num  target  prot opt source        destination");
-    else lines.push("target  prot opt source        destination");
-    rules.forEach((row, index) => lines.push(`${flags.has("--line-numbers") ? `${index+1}    ` : ""}${row.rule}${flags.has("-v") ? `  pkts=${flags.has("-x") ? row.packets : row.packets.toLocaleString()} bytes=${flags.has("-x") ? row.bytes : row.bytes.toLocaleString()}` : ""}${flags.has("-n") ? " (numeric)" : " (name resolution sample)"}`));
-    return ok([...lines, `[SIMULATION] table=${table} · read-only output`]);
+    const hasList=flags.has("-L"),hasRules=flags.has("-S");
+    if(hasList===hasRules)return fail(["iptables: 조회 형식을 하나 선택해야 합니다.","사용법: iptables -L [CHAIN] 또는 iptables -S [CHAIN] [-t filter|nat|mangle|raw]"]);
+    const table=String(options["-t"]||"filter").toLowerCase();
+    const tables={
+      filter:{policies:{INPUT:"DROP",OUTPUT:"ACCEPT",FORWARD:"DROP"},rules:[
+        {chain:"INPUT",rule:"ACCEPT tcp -- 0.0.0.0/0 0.0.0.0/0 tcp dpt:443",packets:1820,bytes:221000},
+        {chain:"INPUT",rule:"ACCEPT tcp -- 0.0.0.0/0 0.0.0.0/0 tcp dpt:80",packets:940,bytes:107000},
+        {chain:"OUTPUT",rule:"ACCEPT all -- 0.0.0.0/0 0.0.0.0/0",packets:1220,bytes:88000},
+        {chain:"FORWARD",rule:"DROP all -- 0.0.0.0/0 0.0.0.0/0",packets:0,bytes:0}]},
+      nat:{policies:{PREROUTING:"ACCEPT",INPUT:"ACCEPT",OUTPUT:"ACCEPT",POSTROUTING:"ACCEPT"},rules:[
+        {chain:"PREROUTING",rule:"DNAT tcp -- 0.0.0.0/0 0.0.0.0/0 tcp dpt:80 to:192.0.2.10:8080",packets:42,bytes:2800},
+        {chain:"POSTROUTING",rule:"SNAT all -- 192.0.2.25 0.0.0.0/0 to:192.0.2.1",packets:38,bytes:2400}]},
+      mangle:{policies:{PREROUTING:"ACCEPT",INPUT:"ACCEPT",FORWARD:"ACCEPT",OUTPUT:"ACCEPT",POSTROUTING:"ACCEPT"},rules:[
+        {chain:"PREROUTING",rule:"MARK tcp -- 0.0.0.0/0 0.0.0.0/0 tcp dpt:443 MARK set 0x10",packets:16,bytes:1200}]},
+      raw:{policies:{PREROUTING:"ACCEPT",OUTPUT:"ACCEPT"},rules:[
+        {chain:"PREROUTING",rule:"NOTRACK udp -- 0.0.0.0/0 0.0.0.0/0 udp dpt:53",packets:4,bytes:280}]}
+    };
+    const config=tables[table];
+    if(!config)return fail([`iptables: 이 학습 프로필에서 지원하지 않는 table '${table}'. 지원: filter, nat, mangle, raw`]);
+    const chain=args[0]||null;
+    if(args.length>1)return fail(["iptables: 이 학습 프로필은 chain 인수 하나만 지원합니다."]);
+    if(chain&&!Object.prototype.hasOwnProperty.call(config.policies,chain))return fail([`iptables: table '${table}'에 chain '${chain}'이 없습니다.`]);
+    const rules=config.rules.filter(row=>!chain||row.chain===chain);
+    if(hasRules){
+      const chains=chain?[chain]:Object.keys(config.policies);
+      return ok([`# table ${table} · rules format (SIMULATION)`,...chains.map(name=>`-P ${name} ${config.policies[name]}`),...rules.map(row=>`-A ${row.chain} ${row.rule}`),"[SIMULATION] Read-only synthetic rules; no kernel firewall was queried."]);
+    }
+    const lines=[],chains=chain?[chain]:Object.keys(config.policies);
+    for(const name of chains){
+      lines.push(`Chain ${name} (policy ${config.policies[name]})`,flags.has("--line-numbers")?"num  pkts bytes target     prot opt source               destination":"     pkts bytes target     prot opt source               destination");
+      const chainRules=rules.filter(row=>row.chain===name);
+      chainRules.forEach((row,index)=>{
+        const [target,...rest]=row.rule.split(" ");
+        const count=flags.has("-x")?String(row.packets):row.packets.toLocaleString("en-US");
+        const bytes=flags.has("-x")?String(row.bytes):row.bytes.toLocaleString("en-US");
+        lines.push(`${flags.has("--line-numbers")?String(index+1).padStart(4):"    "} ${flags.has("-v")?count.padStart(8):"       "} ${flags.has("-v")?bytes.padStart(8):"       "} ${target.padEnd(10)} ${rest.join(" ")}`);
+      });
+      if(!chainRules.length)lines.push("(no rules)");
+    }
+    lines.push(`[SIMULATION] table=${table} · read-only output · numeric=${flags.has("-n")?"yes":"no"}`);
+    return ok(lines);
   }
   if (command === "systemctl") {
     const action = args[0] || "--failed";
