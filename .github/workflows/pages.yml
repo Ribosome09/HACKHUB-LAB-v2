@@ -1,5 +1,5 @@
 name: Validate and deploy HACKHUB LAB v11
-# Validate both main and compatibility fix branches.
+# Validate main and tool-compatibility regression branch (rerun 2).
 
 on:
   push:
