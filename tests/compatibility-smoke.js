@@ -14,9 +14,12 @@ assert.ok(engine.includes("const selectedProtocols = mixedTcpUdp"), "Nmap combin
 assert.ok(engine.includes("const stateMap = { established:"), "ss state filter must be implemented");
 assert.ok(engine.includes('statusUnavailable) return fail([])'), "curl -s must preserve failure status");
 assert.ok(engine.includes("if (flags.has(\"+short\")) return ok(answers)"), "dig +short must contain answer data only");
+assert.ok(engine.includes('if (format === "cat") return ok(rows.map(row => row.text));'), "journalctl cat mode must be message-only");
+assert.ok(engine.includes("fileErrors = true") && engine.includes("return fileErrors ? fail(rendered) : ok(rendered)"), "grep -s must preserve file error status");
 assert.ok(engine.includes("const allFs =") && engine.includes("for (const target of args)"), "df must process every target argument");
 assert.ok(engine.includes("if (action === \"get\")") && engine.includes("ip neigh get: usage"), "ip neigh get must select one address/device");
 assert.ok(engine.includes("const allProtocols =") && engine.includes("nmap -sO: protocol range"), "Nmap -sO must apply protocol number selection");
+assert.ok(engine.includes("if (flags.has(\"-r\")) chosen.sort((a, b) => a.port - b.port)"), "Nmap -r must sort fixture ports ascending");
 assert.ok(engine.includes("let currentProto = udpMode ? \"udp\" : \"tcp\"") && engine.includes("hasProtocolQualifier"), "Nmap protocol qualifier must persist across comma-separated ports");
 assert.ok(engine.includes("const descending = rawKey.startsWith(\"-\")"), "ps sort direction must match the requested key");
 assert.ok(engine.includes("unitFileState"), "systemctl unit-file state must be independent from active state");
