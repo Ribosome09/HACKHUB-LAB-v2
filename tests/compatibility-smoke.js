@@ -23,7 +23,7 @@ assert.ok(engine.includes("chosen.sort((a, b) => a.port - b.port || a.proto.loca
 assert.ok(engine.includes("Port probe order: sequential (-r)"), "Nmap -r must describe sequential probe scheduling");
 assert.ok(engine.includes("row.rank <= 100"), "Nmap -F must use its fast top-100 profile");
 assert.ok(engine.includes("rawArgs.length === 0) return ok(formatCommandHelp(\"nmap\"))"), "Nmap without arguments must show usage help");
-assert.ok(engine.includes("let currentProto = udpMode ? \"udp\" : \"tcp\"") && engine.includes("hasProtocolQualifier"), "Nmap protocol qualifier must persist across comma-separated ports");
+assert.ok(engine.includes("let currentProto = initialProto") && engine.includes("hasProtocolQualifier = true"), "Nmap protocol qualifier must persist across comma-separated ports");
 assert.ok(engine.includes("const descending = rawKey.startsWith(\"-\")"), "ps sort direction must match the requested key");
 assert.ok(engine.includes("unitFileState"), "systemctl unit-file state must be independent from active state");
 assert.ok(engine.includes("enabledSuccess")&&engine.includes('flags.has("-q")'),"systemctl is-* success/quiet semantics are implemented");
@@ -32,8 +32,8 @@ assert.ok(engine.includes("rawSelectors")&&engine.includes("2001:db8::10"),"lsof
 assert.ok(engine.includes('status === "fixture-passed"'),"workflow status counts fixture-passed retests");
 assert.ok(engine.includes("too many arguments"), "cd must reject extra positional arguments");
 assert.ok(engine.includes("targets.flatMap(path =>") && engine.includes('["cat", "head", "tail"].includes(command)'), "multi-path shell display must be supported");
-assert.ok(app.includes('original === "-i" && i + 1 < args.length') && app.includes('^-i(?:[46])?(?:TCP|UDP)?'), "lsof compact and separated -i selectors must be parsed by the shared option parser");
-assert.ok(engine.includes('const selector = String(options["-i"]'), "lsof must filter using the parsed -i selector");
+assert.ok(app.includes('original === "-i" && i + 1 < args.length') && app.includes("UDPLITE") && app.includes("A-Za-z0-9_*?,.-"), "lsof compact and separated -i selectors, IPv6 and service syntax must be parsed");
+assert.ok(engine.includes('const rawSelectors = options["-i"]') && engine.includes("internetPredicates.some"), "lsof must filter parsed selectors and OR repeated -i selectors");
 assert.ok(engine.includes('row.proto !== "tcp" ? row :') && engine.includes("const tcpStateMode = tcpScan || selectedScan"), "Nmap mixed TCP/UDP state handling must stay protocol-specific");
 assert.ok(engine.includes('"is-active","is-failed","is-enabled"') && engine.includes("function runSystemctl"), "systemctl read-only state queries must be implemented");
 assert.ok(engine.includes('Available applications:') && engine.includes('action === "app"'), "ufw application profile listing and info must be implemented");
