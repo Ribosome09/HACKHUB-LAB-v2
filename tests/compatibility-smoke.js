@@ -29,7 +29,7 @@ assert.ok(engine.includes("unitFileState"), "systemctl unit-file state must be i
 assert.ok(engine.includes("enabledSuccess")&&engine.includes('flags.has("-q")'),"systemctl is-* success/quiet semantics are implemented");
 assert.ok(engine.includes("wildcardService")&&engine.includes("selectedProtocols.has(row.proto)"),"Nmap wildcard and protocol selection are implemented");
 assert.ok(engine.includes("rawSelectors")&&engine.includes("2001:db8::10"),"lsof repeated and IPv6 selectors are implemented");
-assert.ok(engine.includes('status === "fixture-passed"'),"workflow status counts fixture-passed retests");
+assert.ok(workflow.includes('status === "fixture-passed"'),"workflow status counts fixture-passed retests");
 assert.ok(engine.includes("too many arguments"), "cd must reject extra positional arguments");
 assert.ok(engine.includes("targets.flatMap(path =>") && engine.includes('["cat", "head", "tail"].includes(command)'), "multi-path shell display must be supported");
 assert.ok(app.includes('original === "-i" && i + 1 < args.length') && app.includes("UDPLITE") && app.includes("A-Za-z0-9_*?,.-"), "lsof compact and separated -i selectors, IPv6 and service syntax must be parsed");
