@@ -11,7 +11,7 @@ for (const [name, source] of [["script.js", app], ["engine-v11.js", engine], ["w
 
 assert.equal(engine.includes('return runIp(rawArgs.filter'), false, "ip option handling must not recurse");
 assert.ok(engine.includes("const selectedProtocols = mixedTcpUdp"), "Nmap combined TCP/UDP profile must be explicit");
-assert.ok(engine.includes("const stateMap = { established:"), "ss state filter must be implemented");
+assert.ok(engine.includes("const stateMap = {") && engine.includes('if (token === "or")') && engine.includes("groups.some(group => group.every(predicate => predicate(row)))"), "ss state and boolean filter expressions must be implemented");
 assert.ok(engine.includes('statusUnavailable) return fail([])'), "curl -s must preserve failure status");
 assert.ok(engine.includes("if (flags.has(\"+short\")) return ok(answers)"), "dig +short must contain answer data only");
 assert.ok(engine.includes('if (format === "cat") return ok(rows.map(row => row.text));'), "journalctl cat mode must be message-only");
@@ -23,12 +23,25 @@ assert.ok(engine.includes("chosen.sort((a, b) => a.port - b.port || a.proto.loca
 assert.ok(engine.includes("Port probe order: sequential (-r)"), "Nmap -r must describe sequential probe scheduling");
 assert.ok(engine.includes("row.rank <= 100"), "Nmap -F must use its fast top-100 profile");
 assert.ok(engine.includes("rawArgs.length === 0) return ok(formatCommandHelp(\"nmap\"))"), "Nmap without arguments must show usage help");
-assert.ok(engine.includes("let currentProto = udpMode ? \"udp\" : \"tcp\"") && engine.includes("hasProtocolQualifier"), "Nmap protocol qualifier must persist across comma-separated ports");
+assert.ok(engine.includes("let currentProto = initialProto") && engine.includes("hasProtocolQualifier = true"), "Nmap protocol qualifier must persist across comma-separated ports");
 assert.ok(engine.includes("const descending = rawKey.startsWith(\"-\")"), "ps sort direction must match the requested key");
 assert.ok(engine.includes("unitFileState"), "systemctl unit-file state must be independent from active state");
+assert.ok(engine.includes("enabledSuccess")&&engine.includes('flags.has("-q")'),"systemctl is-* success/quiet semantics are implemented");
+assert.ok(engine.includes("wildcardService")&&engine.includes("selectedProtocols.has(row.proto)"),"Nmap wildcard and protocol selection are implemented");
+assert.ok(engine.includes("const urls = args.filter") && engine.includes("[TRANSFER ") && engine.includes("default multi-URL status follows"), "curl multiple fixture URLs must be processed sequentially");
+assert.ok(engine.includes("previousIncluded !== -2") && engine.includes('flags.has("-o") ? 0 : requestedBefore'), "grep context separators and -o semantics must be preserved");
+assert.ok(engine.includes("routeSelectors.length !== 1"), "ip route get must reject unsupported trailing selectors");
+assert.ok(engine.includes("rawSelectors")&&engine.includes("2001:db8::10"),"lsof repeated and IPv6 selectors are implemented");
+assert.ok(workflow.includes('status === "fixture-passed"'),"workflow status counts fixture-passed retests");
 assert.ok(engine.includes("too many arguments"), "cd must reject extra positional arguments");
 assert.ok(engine.includes("targets.flatMap(path =>") && engine.includes('["cat", "head", "tail"].includes(command)'), "multi-path shell display must be supported");
-assert.ok(engine.includes('token.startsWith("-i") && token !== "-i"'), "lsof attached -i selectors must be normalized");
+assert.ok(app.includes('original === "-i" && i + 1 < args.length') && app.includes("UDPLITE") && app.includes("A-Za-z0-9_*?,.-"), "lsof compact and separated -i selectors, IPv6 and service syntax must be parsed");
+assert.ok(engine.includes('const rawSelectors = options["-i"]') && engine.includes("internetPredicates.some"), "lsof must filter parsed selectors and OR repeated -i selectors");
+assert.ok(engine.includes('row.proto !== "tcp" ? row :') && engine.includes("const tcpStateMode = tcpScan || selectedScan"), "Nmap mixed TCP/UDP state handling must stay protocol-specific");
+assert.ok(engine.includes('"is-active","is-failed","is-enabled"') && engine.includes("function runSystemctl"), "systemctl read-only state queries must be implemented");
+assert.ok(engine.includes('Available applications:') && engine.includes('action === "app"'), "ufw application profile listing and info must be implemented");
+assert.ok(engine.includes("totalMatches === 0 && !fileErrors"), "grep no-match must not return success");
+assert.ok(engine.includes("let selectedInterfaces = interfaces;") && engine.includes('selectors[0] !== "dev"'), "ip address/link dev selector must be validated and applied");
 
 const grepStart = engine.indexOf("function runGrep");
 const grepEnd = engine.indexOf("\n  function ", grepStart + 20);

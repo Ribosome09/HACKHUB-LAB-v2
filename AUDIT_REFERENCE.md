@@ -252,7 +252,7 @@ node tests/compatibility-smoke.js
 | SS-03 | `netstat`의 알 수 없는 위치 인수를 오류로 처리 |
 | TR-01 | IPv6 전용 경유지 fixture 출력 |
 | CU-01 | `curl -s`에서도 전송 실패 상태 유지 |
-| CU-02 | 다중 URL을 조용히 무시하지 않고 명시적으로 거부 |
+| CU-02 | 허용된 로컬 fixture URL의 다중 URL 순차 처리를 추가(실제 요청 없음) |
 | CU-03 | 요청 메서드와 본문 안내 문구 일치 |
 | GR-01 / GR-02 | `grep -e`와 파일 인수 분리, `-s`의 오류 상태 유지 |
 | GR-03 | context 옵션을 지정한 검색 결과 사이에 그룹 구분선 표시 |
@@ -281,7 +281,7 @@ JSON/CSV/짧은 출력 경로의 후행 안내 문구를 제거하거나 별도 
 - Nmap 서비스 이름·포트 범위·스캔 조합은 제한된 호환 프로필이다. 모든 Nmap 옵션과 wildcard·생략 범위까지 구현한 것은 아니다.
 - iproute2, ss, netstat, traceroute, curl, dig, grep, ps, systemctl, lsof는 실제 OS/커널/프로세스/네트워크를 조회하지 않는다.
 - GNU grep 정규식은 제한된 BRE/ERE 호환 계층이며 전체 POSIX/GNU 정규식 엔진과 같지 않다.
-- `curl` 다중 URL은 아직 처리하지 않고 명시적으로 거부한다.
+- `curl` 다중 URL은 허용된 훈련 호스트의 정적 fixture에 한정해 처리한다. 일반 인터넷 주소나 실제 HTTP 연결은 여전히 지원하지 않는다.
 - 읽기 전용 정책상 서비스 시작·중지, 방화벽 변경, 실제 계정·파일·네트워크 변경은 수행하지 않는다.
 - 모바일 실제 기기에서 터미널 키보드, 스크롤, 접근성, 레이아웃을 직접 검증한 것은 아니다.
 
@@ -319,3 +319,76 @@ GitHub Actions에서 JavaScript 문법 검사와 `tests/compatibility-smoke.js` 
 ### 남은 제한
 
 Nmap의 기본 top-1000 포트 목록과 포트 빈도, 모든 서비스 명칭·와일드카드·생략 범위, 서비스 프로브 매칭 DB는 실제 Nmap 데이터베이스와 같지 않다. 현재 대상은 문서용 주소 `192.0.2.10`이며, Nmap 출력의 포트·서비스·버전 값은 학습용 fixture다. 실제 네트워크 패킷이나 외부 서버의 결과를 가져오지 않는다.
+
+## 11. 2026-12-03 v12 호환성 수정 브랜치
+
+### 반영한 수정
+
+- **Nmap:** TCP+UDP를 함께 선택할 때 TCP ACK/Window/FIN 계열 상태 해석을 TCP 행에만 적용하고 UDP fixture 결과는 보존한다.
+- **lsof:** 결합형 및 분리형 -i 선택자를 직접 파싱한다. 프로토콜, 주소 계열, 호스트, 포트 조건을 fixture 행에 적용한다.
+- **systemctl:** is-active, is-failed, is-enabled을 별도 처리하고 list-unit-files --state는 UnitFileState에 필터링한다.
+- **ufw:** app list와 app info의 읽기 전용 fixture를 제공하고 변경 명령은 거부한다.
+- **grep:** no-match는 종료 상태 1에 해당하는 오류 플래그로 구분하고, -c는 0을 출력하며, -q는 일치가 있으면 파일 오류가 함께 있어도 성공으로 처리한다.
+- **ip:** address/link의 show dev IFACE 필터를 적용하고, address/link의 잘못된 get 동작을 거부한다.
+- **테스트:** 새 동작을 runtime-regression.js와 compatibility-smoke.js에 반영했다.
+
+### 최신 자동 검사
+
+GitHub Actions의 validate 작업에서 JavaScript 구문 검사, 메뉴 예제 96개, 등록 옵션 408개 단독 실행, 도구별 추가 회귀 검사, source smoke 검사가 통과했다.
+
+### 아직 완전히 같지 않은 부분
+
+- HACKHUB은 실행 파일이 아니라 고정 fixture를 출력하는 브라우저 시뮬레이터다. 실제 Nmap/Linux/curl/ss 등을 대체하지 않는다.
+- Nmap의 기본 top-1000 데이터, 서비스 탐지 DB, 포트 이름 wildcard 및 모든 포트 표현식은 구현된 부분집합만 제공한다.
+- ip, ss, netstat, traceroute, DNS, HTTP, 로그, 프로세스, systemd, firewall 결과는 실제 호스트에서 수집되지 않는다.
+- grep의 BRE/ERE는 제한된 호환 계층이며 GNU grep 정규식 엔진 전체와 같지 않다.
+- 미지원 옵션 조합은 실제 프로그램처럼 동작한다고 가장하지 않고, 향후 명시적으로 오류 처리하거나 help에 지원 범위를 표시해야 한다.
+- 모바일·브라우저 UI E2E 및 실제 Linux 배포판별 비교 테스트는 아직 수행하지 않았다.
+
+
+## 12. 2026-12-07 후속 호환성 수정
+
+| 영역 | 수정 |
+|---|---|
+| Nmap `-p` | 명시 포트 0, 생략 범위 양 끝, 저장된 서비스 이름 wildcard |
+| Nmap `--exclude-ports` | TCP/UDP qualifier 지속 규칙 |
+| Nmap `-sU` | UDP-only 결과에서 TCP fixture가 출력되지 않도록 필터링 |
+| Nmap `-sO` | 프로토콜 번호 및 제외 번호/범위 처리 |
+| lsof `-i` | 대괄호 IPv6 주소, 서비스 이름, 여러 `-i` 선택자 |
+| systemctl | is-active/is-failed/is-enabled 성공 판정 및 --quiet |
+| ip neigh | get ADDRESS dev DEVICE 외 추가 인수 거부 |
+| ss | 기본 선택 설명과 fixture 결과 일치 |
+| workflow | fixture-passed 재점검 상태 집계 |
+
+Nmap wildcard는 프로젝트의 작은 서비스 fixture에만 적용된다. lsof는 실제 프로세스/소켓을 조회하지 않으며 저장된 주소만 필터링한다. systemctl은 실제 unit 상태를 확인하지 않는다. 자동 테스트의 통과가 실제 도구와 완전히 동일함을 보증하지 않는다.
+
+
+## 13. 2026-12-07 추가 점검 및 수정
+
+| 영역 | 추가 수정 |
+|---|---|
+| curl 다중 URL | 허용된 training hostname의 정적 fixture URL을 순서대로 처리하고, 기본 종료 상태는 마지막 전송 결과를 따르도록 모델링 |
+| curl 인수 | URL 외의 불명확한 위치 인수는 조용히 무시하지 않고 오류 처리 |
+| grep 문맥 | 첫 결과 앞에 잘못된 `--`가 출력되지 않도록 수정하고, 분리된 문맥 그룹 사이에만 구분선 출력 |
+| grep `-o` | only-matching 모드에서는 앞뒤 문맥 옵션을 무시해 일치 부분만 출력 |
+| grep `-f` | 빈 패턴 줄과 빈 패턴 파일을 구분해 GNU grep의 빈 패턴 의미에 더 가깝게 수정 |
+| ls | 단일 디렉터리 인수는 헤더 없이 목록을 출력하고, 복수 인수 또는 재귀 모드에서 경로 헤더 표시 |
+| ip route get | 이 fixture가 지원하지 않는 추가 selector를 오류로 거부 |
+
+### 추가 회귀 검사
+
+- curl 반복 `-d` / `-G`, 다중 URL 순서, 마지막 transfer의 상태, 잘못된 추가 위치 인수
+- grep `-e`, `-f`, 첫 context separator, 비연속 context group, `-o`와 context 조합
+- ls 단일·복수·재귀 디렉터리 출력 형태
+- ip route get의 정상 대상 및 불필요한 trailing selector 거부
+
+다중 URL 지원은 HTTP 요청을 보내지 않는다. 각 URL은 허용된 훈련 호스트와 고정 응답 fixture만 사용한다. 이 브라우저 시뮬레이터가 실제 curl 또는 Linux 명령을 대체한다는 뜻은 아니다.
+
+
+## 14. 2026-12-07 ss 필터 표현식 보완
+
+- `ss`의 fixture 조회 필터에 `state`, `sport`, `dport`, `src`, `dst` 조건을 추가했다.
+- 인접 조건은 AND, 명시적인 `or`는 OR 그룹, `not`은 다음 조건의 부정으로 처리한다.
+- 포트 비교는 `=`, `==`, `!=`, `<`, `<=`, `>`, `>=` 및 ssh/http/https/domain 같은 일부 서비스 별칭을 지원한다.
+- 괄호를 포함한 전체 iproute2 filter grammar, 모든 상태/selector/연산자는 아직 구현하지 않았다. 지원하지 않는 표현식은 조용히 무시하지 않고 오류로 처리한다.
+- 필터는 정적 SOCKETS fixture만 대상으로 하며 실제 커널 소켓이나 프로세스는 조회하지 않는다.

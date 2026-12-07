@@ -50,3 +50,36 @@ node tests/compatibility-smoke.js
 ```
 
 실행 결과를 확인한 뒤 GitHub Actions의 배포 성공 여부도 확인하세요.
+
+## 2026-12-03 호환성 수정 회귀 결과
+
+최근 GitHub Actions 실행에서 다음 검사가 통과했습니다.
+
+- 메뉴 예제: 96개
+- 등록 옵션별 단독 실행: 408개
+- Nmap 옵션별 결과 차이와 공통 훈련 대상 주소
+- ip JSON, dig +short, journalctl -o cat 출력
+- curl silent 실패, grep 파일 오류 및 no-match 종료 상태
+- Nmap TCP+UDP 혼합 상태, lsof -i 필터
+- systemctl 상태 조회, ufw 앱 프로필 조회, iptables 테이블별 fixture
+- ip show dev IFACE 및 잘못된 객체/하위 명령 오류
+- JavaScript 구문 검사 및 소스 호환성 스모크 검사
+
+**결과 해석:** 이 테스트는 등록한 기능과 회귀 사례가 현재 HACKHUB 엔진에서 일관되게 동작하는지 확인합니다. 408개 옵션 단독 테스트는 모든 옵션 조합을 테스트한 것이 아닙니다. 실제 Linux 바이너리와의 완전한 동등성, 커널·배포판별 차이, 브라우저 E2E 또는 실제 네트워크 결과를 보증하지 않습니다. 모든 네트워크·시스템 데이터는 고정 합성 fixture입니다.
+
+
+## 2026-12-07 follow-up compatibility batch
+
+New regression cases cover Nmap omitted range endpoints, explicit port zero, stored service-name wildcards, protocol-qualified exclusions, scan-family filtering, and IP-protocol exclusions in `-sO`. lsof now covers bracketed IPv6 selectors, service names and repeated `-i` selectors. systemctl status queries model success/failure results and `--quiet`. iproute2 neighbor-get validates the complete selector. The ss default-selection description matches the returned fixture rows. HACKHUB workflow status counts `fixture-passed` retests.
+
+Validation remains fixture-only; it does not run native tools, send packets, contact remote hosts, or verify real remediation.
+
+
+## 2026-12-07 추가 회귀 검사 배치
+
+추가한 검사: curl 반복 `-d`, `-G`, 다중 URL 순차 fixture 및 종료 상태, grep `-e`/`-f`·문맥 그룹·`-o` 결합, ls 단일/복수/재귀 헤더, ip route get 추가 인수 거부.
+
+현재 GitHub Actions 기록에서 등록 옵션 단독 실행은 **408개**입니다. 이는 옵션 조합 408개가 아니며, 조합별 의미 검사는 전용 회귀 사례에 한정됩니다.
+
+
+추가 ss 검사: state + port AND, port OR 그룹, src/dst 주소 일치, 포트 범위 오류, 끝에 연산자가 남는 불완전 필터를 확인합니다. 괄호 포함 전체 iproute2 필터 문법은 지원 범위 밖입니다.

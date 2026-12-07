@@ -30,3 +30,32 @@
 - Nmap `-F`, `-r`, 버전 강도 옵션 동작 정리
 - 메뉴 예제 96개와 현재 옵션 카탈로그의 개별 옵션 전체를 실행하는 VM 기반 회귀 검사 추가
 - 실제 Linux 및 네트워크 실행이 아닌 고정 fixture 기반 동작임을 문서에 명시
+
+## v11 호환성 수정 추가분 (2026-12-03 · fix/tool-compatibility-v12)
+
+- Nmap TCP+UDP 혼합 스캔에서 TCP 스캔 상태 모델이 TCP 행에만 적용되도록 분리했습니다. UDP 행은 UDP fixture 상태를 유지합니다.
+- lsof의 결합형·분리형 -i 선택자를 공용 옵션 파서에서 처리하고 fixture 필터에 반영했습니다.
+- systemctl is-active, is-failed, is-enabled 조회를 추가하고 runtime active state와 unit-file enablement state를 구분했습니다.
+- ufw app list와 ufw app info PROFILE의 읽기 전용 fixture 조회를 추가했습니다. 프로필·방화벽 변경 명령은 계속 비활성화합니다.
+- grep의 no-match 종료 상태(1)를 구분하고 -c의 0 출력, -q에서 일치 발견 시 성공 상태를 회귀 테스트에 추가했습니다.
+- ip address/link의 show dev IFACE 선택자와 객체별 유효 하위 명령 검증을 추가했습니다.
+- 메뉴 96개, 옵션 408개 단독 실행에 더해 위 동작들의 전용 회귀 사례를 추가했습니다.
+
+모든 출력은 로컬 합성 fixture입니다. 실제 Linux, 방화벽, 프로세스, DNS 또는 네트워크에 접속하지 않습니다.
+
+
+## v12 추가 호환성 보완 (2026-12-07)
+
+- curl의 다중 URL 입력을 정적 fixture별 순차 출력으로 지원하고, 마지막 transfer 기준 기본 종료 상태를 적용했습니다.
+- grep 문맥 그룹 구분선, `-o`와 context 조합, `-f` 빈 패턴 처리의 오류를 보정했습니다.
+- ls의 단일 디렉터리 헤더 동작과 ip route get의 추가 인수 검증을 수정했습니다.
+- curl/grep/ls/ip route get 회귀 테스트를 추가했습니다.
+
+실제 HTTP 요청·네트워크·시스템 명령은 실행하지 않습니다.
+
+
+## v12 ss 필터 표현식 보완 (2026-12-07)
+
+- ss fixture filter에서 state/sport/dport/src/dst와 AND/OR/NOT 조합을 지원합니다.
+- 비교 연산자와 서비스 포트 별칭을 추가하고, 잘못된 포트·불완전한 조건을 오류로 처리합니다.
+- 실제 소켓 조회 없이 정적 표본에만 적용합니다.
