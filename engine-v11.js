@@ -1440,7 +1440,7 @@
         : verb==="is-failed"
           ? results.some(value=>value==="failed")
           : results.some(value=>enabledSuccess.has(value));
-      return flags.has("--quiet") ? (success?ok([]):fail([])) : (success?ok(results):fail(results));
+      return flags.has("-q") ? (success?ok([]):fail([])) : (success?ok(results):fail(results));
     }
     if(verb==="--failed"||flags.has("--failed")){
       const failed=SYSTEM_UNITS.filter(row=>row.active==="failed");
