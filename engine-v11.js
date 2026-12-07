@@ -547,8 +547,10 @@
     }
     if (object === "route") {
       if (action === "get") {
-        const destination = args[objectIndex + 2];
+        const routeSelectors = args.slice(objectIndex + 2);
+        const destination = routeSelectors[0];
         if (!destination) return fail(["ip route get: 목적지 주소가 필요합니다. 예: ip route get 192.0.2.10"]);
+        if (routeSelectors.length !== 1) return fail(["ip route get: 이 학습 프로필은 목적지 주소 하나만 지원하며 추가 selector는 아직 지원하지 않습니다."]);
         if (!["192.0.2.10", "2001:db8::10", "192.0.2.25", "2001:db8::25"].includes(destination)) return fail([`ip route get: '${destination}'은 이 훈련 라우팅 표에 없습니다.`]);
         const ipv6 = destination.includes(":");
         if ((ipv6 && family === "inet") || (!ipv6 && family === "inet6")) return fail(["ip route get: 목적지 주소 계열과 -4/-6/-f 선택이 일치하지 않습니다."]);
@@ -920,7 +922,23 @@
     const { args, flags, options } = p;
     const urls = args.filter(item => item.startsWith("http://") || item.startsWith("https://"));
     if (!urls.length) return fail(["curl: URL이 필요합니다."]);
-    if (urls.length > 1) return fail(["curl: 이 학습 fixture는 한 번에 URL 하나만 지원합니다."]);
+    if (args.length !== urls.length) return fail(["curl: URL 외의 위치 인수는 지원하지 않습니다."]);
+    if (urls.length > 1) {
+      // curl accepts multiple URLs sequentially. Keep each transfer within the allow-listed,
+      // static training fixtures; default exit status follows the final transfer.
+      const commonArgs = rawArgs.filter(token => !urls.includes(String(token)));
+      const transfers = urls.map(url => runCurl([...commonArgs, url]));
+      const lines = [];
+      transfers.forEach((result, index) => {
+        if (index) lines.push("");
+        lines.push(`[TRANSFER ${index + 1}] ${urls[index]}`, ...result.lines);
+      });
+      const last = transfers[transfers.length - 1];
+      if (transfers.slice(0, -1).some(result => result.error) && !last.error) {
+        lines.push("Earlier transfer(s) failed; default multi-URL status follows the final transfer in this fixture.");
+      }
+      return { lines, error: last.error };
+    }
     const url = urls[0];
     if (!url) return fail(["curl: URL이 필요합니다. 예: curl -I https://training-target.local"]);
     let parsedUrl;
@@ -1064,7 +1082,9 @@
       const patternFile = normalizeVirtualPath(rawPatternFile);
       const fileContents = virtualFileContents(patternFile);
       if (fileContents === null) return fail(flags.has("-s") ? [] : [`grep: ${rawPatternFile}: pattern file not found`]);
-      patterns.push(...fileContents.replace(/\r?\n$/, "").split(/\r?\n/).filter(line => line.length > 0));
+      // A blank line in a grep -f pattern file is an empty pattern (matches every line).
+      // A truly empty pattern file contributes zero patterns.
+      if (fileContents.length > 0) patterns.push(...fileContents.replace(/\r?\n$/, "").split(/\r?\n"));
     }
     if (flags.has("-E") && flags.has("-F")) return fail(["grep: -E(확장 정규식)와 -F(고정 문자열)는 함께 사용할 수 없습니다."]);
     const paths = hasExplicitPattern ? args : args.slice(1);
@@ -1072,8 +1092,11 @@
     if (!paths.length) return fail(["grep: 검색할 파일 또는 디렉터리 경로가 필요합니다.", "예: grep -n 'Failed password' /var/log/auth.log"]);
     const maxMatches = options["-m"] === undefined ? Infinity : Number(options["-m"]);
     if (options["-m"] !== undefined && (!Number.isInteger(maxMatches) || maxMatches < 0 || maxMatches > 10000)) return fail(["grep: -m은 0~10000 정수여야 합니다."]);
-    const before = Number(options["-B"] !== undefined ? options["-B"] : (options["-C"] !== undefined ? options["-C"] : 0));
-    const after = Number(options["-A"] !== undefined ? options["-A"] : (options["-C"] !== undefined ? options["-C"] : 0));
+    const requestedBefore = Number(options["-B"] !== undefined ? options["-B"] : (options["-C"] !== undefined ? options["-C"] : 0));
+    const requestedAfter = Number(options["-A"] !== undefined ? options["-A"] : (options["-C"] !== undefined ? options["-C"] : 0));
+    // GNU grep ignores context options with -o; do not emit neighboring full lines.
+    const before = flags.has("-o") ? 0 : requestedBefore;
+    const after = flags.has("-o") ? 0 : requestedAfter;
     if (![before, after].every(n => Number.isInteger(n) && n >= 0 && n <= 20)) return fail(["grep: -A/-B/-C 값은 0~20 정수여야 합니다."]);
 
     const files = [];
@@ -1133,7 +1156,7 @@
       const fileRows = [];
       let previousIncluded = -2;
       [...included].sort((a,b) => a-b).forEach(index => {
-        if ((flags.has("-A") || flags.has("-B") || flags.has("-C")) && index > previousIncluded + 1) fileRows.push("--");
+        if ((flags.has("-A") || flags.has("-B") || flags.has("-C")) && previousIncluded !== -2 && index > previousIncluded + 1) fileRows.push("--");
         previousIncluded = index;
         const isMatch = matchedIndexes.includes(index);
         const prefix = `${filePrefix}${flags.has("-n") ? `${index + 1}${isMatch ? ":" : "-"}` : ""}`;
@@ -1691,7 +1714,8 @@
           }
           return rows;
         };
-        return ok(targets.flatMap(path => [`${path}:`, ...walk(path)]));
+        const showHeadings = targets.length > 1 || flags.has("-R");
+        return ok(targets.flatMap(path => [...(showHeadings ? [`${path}:`] : []), ...walk(path)]));
       }
       const depthLimit = Number(options["-L"] || 3);
       if (!Number.isInteger(depthLimit) || depthLimit < 1 || depthLimit > 4) return fail(["tree: -L은 1~4 정수여야 합니다."]);

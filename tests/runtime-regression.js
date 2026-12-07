@@ -164,6 +164,16 @@ assert.ok(!journalCat.includes("[SIMULATION]"), "journalctl cat output must not 
 
 const silentCurl = lab.run("curl -s https://training-target.local/unavailable", true);
 assert.equal(silentCurl.error, true, "curl -s must preserve transport failure status");
+const curlBody=output(lab.run("curl -d q=training -d mode=sample https://training-target.local/",true));
+assert.ok(curlBody.includes("Request body configured for POST: q=training&mode=sample"),"curl -d accepts repeated data fields and models their joined request body");
+const curlGetData=output(lab.run("curl -G -d q=training https://training-target.local/",true));
+assert.ok(curlGetData.includes("GET query mode: data would be appended to the query string (q=training)"),"curl -G moves data metadata to the query string");
+const curlMultiple=lab.run("curl -s -S https://training-target.local/unavailable https://training-target.local/",true);
+assert.equal(curlMultiple.error,false,"curl multiple-URL default status follows the final successful transfer");
+assert.ok(output(curlMultiple).includes("[TRANSFER 1]")&&output(curlMultiple).includes("[TRANSFER 2]"),"curl multiple URLs are processed sequentially as separate fixture transfers");
+const curlMultipleLastFails=lab.run("curl -s -S https://training-target.local/ https://training-target.local/unavailable",true);
+assert.equal(curlMultipleLastFails.error,true,"curl multiple-URL status is failure when the final transfer fails");
+assert.ok(lab.run("curl -s https://training-target.local/ extra",true).error,"curl rejects unsupported non-URL positional operands");
 
 const silentGrep = lab.run("grep -s Failed /does/not/exist", true);
 assert.equal(silentGrep.error, true, "grep -s must preserve file error status");
@@ -211,8 +221,27 @@ const grepCountNoMatch=lab.run("grep -c NOT_PRESENT /var/log/auth.log",true);
 assert.ok(grepCountNoMatch.error&&output(grepCountNoMatch).trim().startsWith("0"),"grep -c no-match must print zero and return status 1");
 const grepQuietWithMatchAndMissingFile=lab.run("grep -q -s Failed /var/log/auth.log /missing",true);
 assert.equal(grepQuietWithMatchAndMissingFile.error,false,"grep -q must return success when a match is found");
+const grepExplicitPattern=output(lab.run("grep -e Failed /var/log/auth.log",true));
+assert.ok(grepExplicitPattern.includes("Failed password"),"grep -e uses an explicit pattern and treats remaining operands as files");
+const grepPatternFile=output(lab.run("grep -f /home/analyst/patterns.txt /var/log/auth.log",true));
+assert.ok(grepPatternFile.includes("Failed password"),"grep -f loads patterns from a virtual pattern file");
+const grepContextFirst=output(lab.run("grep -C 0 mismatch /var/log/syslog",true));
+assert.ok(!grepContextFirst.startsWith("--"),"grep context output must not begin with a group separator");
+const grepContextGroups=output(lab.run("grep -C 0 -e 09:14:03 -e 09:19:01 /var/log/syslog",true));
+assert.ok(grepContextGroups.includes("\n--\n"),"grep inserts a separator only between disjoint context groups");
+const grepOnlyMatching=output(lab.run("grep -o -A 1 Failed /var/log/auth.log",true));
+assert.ok(grepOnlyMatching.includes("Failed")&&!grepOnlyMatching.includes("Accepted publickey")&&!grepOnlyMatching.includes("\n--\n"),"grep -o ignores context lines and returns matching substrings only");
 assert.ok(lab.run("ip addr get 192.0.2.25",true).error,"ip address object must reject unsupported get action");
 assert.ok(lab.run("ip neigh get 192.0.2.1 dev eth0 extra",true).error,"ip neigh get rejects trailing arguments");
+assert.ok(lab.run("ip route get 192.0.2.10 extra",true).error,"ip route get rejects unsupported trailing selectors");
+const routeGet=output(lab.run("ip route get 192.0.2.10",true));
+assert.ok(routeGet.includes("192.0.2.10 via 192.0.2.1"),"ip route get resolves one allowed fixture destination");
+const lsSingle=output(lab.run("ls /var/log",true));
+assert.ok(!lsSingle.startsWith("/var/log:"),"ls with one directory operand must show contents without a directory heading");
+const lsMultiple=output(lab.run("ls /var/log /home/analyst",true));
+assert.ok(lsMultiple.includes("/var/log:")&&lsMultiple.includes("/home/analyst:"),"ls with multiple directory operands prints per-directory headings");
+const lsRecursive=output(lab.run("ls -R /var/log",true));
+assert.ok(lsRecursive.startsWith("/var/log:"),"ls -R retains directory headings");
 const ipDev=output(lab.run("ip addr show dev eth0",true));
 assert.ok(ipDev.includes("eth0")&&!ipDev.includes("wlan0")&&!ipDev.includes("lo:"),"ip addr show dev IFACE must filter requested interface");
 

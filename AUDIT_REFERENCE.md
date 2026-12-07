@@ -334,7 +334,7 @@ Nmap의 기본 top-1000 포트 목록과 포트 빈도, 모든 서비스 명칭�
 
 ### 최신 자동 검사
 
-GitHub Actions의 validate 작업에서 JavaScript 구문 검사, 메뉴 예제 96개, 등록 옵션 407개 단독 실행, 도구별 추가 회귀 검사, source smoke 검사가 통과했다.
+GitHub Actions의 validate 작업에서 JavaScript 구문 검사, 메뉴 예제 96개, 등록 옵션 408개 단독 실행, 도구별 추가 회귀 검사, source smoke 검사가 통과했다.
 
 ### 아직 완전히 같지 않은 부분
 
@@ -361,3 +361,25 @@ GitHub Actions의 validate 작업에서 JavaScript 구문 검사, 메뉴 예제 
 | workflow | fixture-passed 재점검 상태 집계 |
 
 Nmap wildcard는 프로젝트의 작은 서비스 fixture에만 적용된다. lsof는 실제 프로세스/소켓을 조회하지 않으며 저장된 주소만 필터링한다. systemctl은 실제 unit 상태를 확인하지 않는다. 자동 테스트의 통과가 실제 도구와 완전히 동일함을 보증하지 않는다.
+
+
+## 13. 2026-12-07 추가 점검 및 수정
+
+| 영역 | 추가 수정 |
+|---|---|
+| curl 다중 URL | 허용된 training hostname의 정적 fixture URL을 순서대로 처리하고, 기본 종료 상태는 마지막 전송 결과를 따르도록 모델링 |
+| curl 인수 | URL 외의 불명확한 위치 인수는 조용히 무시하지 않고 오류 처리 |
+| grep 문맥 | 첫 결과 앞에 잘못된 `--`가 출력되지 않도록 수정하고, 분리된 문맥 그룹 사이에만 구분선 출력 |
+| grep `-o` | only-matching 모드에서는 앞뒤 문맥 옵션을 무시해 일치 부분만 출력 |
+| grep `-f` | 빈 패턴 줄과 빈 패턴 파일을 구분해 GNU grep의 빈 패턴 의미에 더 가깝게 수정 |
+| ls | 단일 디렉터리 인수는 헤더 없이 목록을 출력하고, 복수 인수 또는 재귀 모드에서 경로 헤더 표시 |
+| ip route get | 이 fixture가 지원하지 않는 추가 selector를 오류로 거부 |
+
+### 추가 회귀 검사
+
+- curl 반복 `-d` / `-G`, 다중 URL 순서, 마지막 transfer의 상태, 잘못된 추가 위치 인수
+- grep `-e`, `-f`, 첫 context separator, 비연속 context group, `-o`와 context 조합
+- ls 단일·복수·재귀 디렉터리 출력 형태
+- ip route get의 정상 대상 및 불필요한 trailing selector 거부
+
+다중 URL 지원은 HTTP 요청을 보내지 않는다. 각 URL은 허용된 훈련 호스트와 고정 응답 fixture만 사용한다. 이 브라우저 시뮬레이터가 실제 curl 또는 Linux 명령을 대체한다는 뜻은 아니다.

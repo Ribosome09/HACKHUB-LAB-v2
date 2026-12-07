@@ -126,6 +126,11 @@ git push -u origin main
 - 모든 주소, IP, 포트, 사용자, 로그, 프로세스, 파일, HTTP 응답 및 이벤트는 합성 데이터입니다.
 ### 추가 호환성 회귀 검사 (2026-12-03)
 
-현재 회귀 테스트에는 Nmap TCP+UDP 혼합 결과, lsof -i 선택자, systemctl 상태 조회, ufw 애플리케이션 프로필, iptables 테이블 분리, grep no-match 종료 상태, ip show dev IFACE 필터 사례도 포함됩니다. 최근 CI 기록에서 메뉴 예제 96개와 등록 옵션 407개 단독 테스트 및 추가 사례가 통과했습니다.
+현재 회귀 테스트에는 Nmap TCP+UDP 혼합 결과, lsof -i 선택자, systemctl 상태 조회, ufw 애플리케이션 프로필, iptables 테이블 분리, grep no-match 종료 상태, ip show dev IFACE 필터 사례도 포함됩니다. 최근 CI 기록에서 메뉴 예제 96개와 등록 옵션 408개 단독 테스트 및 추가 사례가 통과했습니다.
 
 이는 합성 데이터 기반 시뮬레이터 내부의 회귀 검사이며, 실제 Linux 도구와의 완전한 기능 동등성이나 모든 옵션 조합을 보증하지 않습니다.
+
+
+### 추가 호환성 회귀 검사 (2026-12-07)
+
+curl 다중 URL의 정적 fixture 처리, 반복 `-d`, grep context group 및 `-o` 조합, ls 디렉터리 헤더, ip route get 인수 검증도 별도 회귀 검사에 포함됩니다. 옵션 단독 테스트와 전체 조합 테스트는 서로 다릅니다.
