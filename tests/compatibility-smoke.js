@@ -11,7 +11,7 @@ for (const [name, source] of [["script.js", app], ["engine-v11.js", engine], ["w
 
 assert.equal(engine.includes('return runIp(rawArgs.filter'), false, "ip option handling must not recurse");
 assert.ok(engine.includes("const selectedProtocols = mixedTcpUdp"), "Nmap combined TCP/UDP profile must be explicit");
-assert.ok(engine.includes("const stateMap = { established:"), "ss state filter must be implemented");
+assert.ok(engine.includes("const stateMap = {") && engine.includes('if (token === "or")') && engine.includes("groups.some(group => group.every(predicate => predicate(row)))"), "ss state and boolean filter expressions must be implemented");
 assert.ok(engine.includes('statusUnavailable) return fail([])'), "curl -s must preserve failure status");
 assert.ok(engine.includes("if (flags.has(\"+short\")) return ok(answers)"), "dig +short must contain answer data only");
 assert.ok(engine.includes('if (format === "cat") return ok(rows.map(row => row.text));'), "journalctl cat mode must be message-only");
@@ -28,6 +28,9 @@ assert.ok(engine.includes("const descending = rawKey.startsWith(\"-\")"), "ps so
 assert.ok(engine.includes("unitFileState"), "systemctl unit-file state must be independent from active state");
 assert.ok(engine.includes("enabledSuccess")&&engine.includes('flags.has("-q")'),"systemctl is-* success/quiet semantics are implemented");
 assert.ok(engine.includes("wildcardService")&&engine.includes("selectedProtocols.has(row.proto)"),"Nmap wildcard and protocol selection are implemented");
+assert.ok(engine.includes("const urls = args.filter") && engine.includes("[TRANSFER ") && engine.includes("default multi-URL status follows"), "curl multiple fixture URLs must be processed sequentially");
+assert.ok(engine.includes("previousIncluded !== -2") && engine.includes('flags.has("-o") ? 0 : requestedBefore'), "grep context separators and -o semantics must be preserved");
+assert.ok(engine.includes("routeSelectors.length !== 1"), "ip route get must reject unsupported trailing selectors");
 assert.ok(engine.includes("rawSelectors")&&engine.includes("2001:db8::10"),"lsof repeated and IPv6 selectors are implemented");
 assert.ok(workflow.includes('status === "fixture-passed"'),"workflow status counts fixture-passed retests");
 assert.ok(engine.includes("too many arguments"), "cd must reject extra positional arguments");
