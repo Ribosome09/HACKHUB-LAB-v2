@@ -565,7 +565,7 @@ const OPTION_CATALOG = {
   systemctl: [
     OPT("--failed", "실패 상태의 유닛 표시"), OPT("--all", "비활성 유닛을 포함한 전체 목록"),
     OPT("--type", "유닛 종류 필터", "TYPE", ["service", "socket", "target", "timer"]),
-    OPT("--state", "list-units의 active state 또는 list-unit-files의 enablement state 필터", "STATE", ["active", "failed", "inactive", "enabled", "disabled", "static", "masked"]), OPT("--no-pager", "페이지 뷰어 사용 안 함"),
+    OPT("--state", "list-units의 active state 또는 list-unit-files의 enablement state 필터", "STATE", ["active", "failed", "inactive", "enabled", "disabled", "static", "masked"]), OPT("--no-pager", "페이지 뷰어 사용 안 함"), OPT(["-q", "--quiet"], "is-active/is-failed/is-enabled 상태 줄 출력 억제"),
     OPT("--full", "잘리지 않은 설명 표시"), OPT("--plain", "장식 없이 목록 표시")
   ],
   last: [OPT("-n", "표시할 로그인 기록 수", "COUNT", ["5", "10", "20"]), OPT("-a", "호스트명과 사용자명을 마지막 열에 표시"), OPT("-F", "전체 필드 표시"), OPT("-x", "시스템 종료 기록 포함"), OPT("-w", "전체 사용자명·도메인 표시")],
@@ -668,7 +668,8 @@ function parseCommandOptions(command, rawArgs) {
   const pushOption = (def, value = true) => {
     parsed.options.push({ flag: def.flags[0], value, description: def.description });
     const repeatable = (command === "grep" && ["-e", "-f"].includes(def.flags[0]))
-      || (command === "curl" && ["-H", "-d"].includes(def.flags[0]));
+      || (command === "curl" && ["-H", "-d"].includes(def.flags[0]))
+      || (command === "lsof" && def.flags[0] === "-i");
     if (repeatable) {
       if (!Array.isArray(parsed.values[def.flags[0]])) parsed.values[def.flags[0]] = [];
       parsed.values[def.flags[0]].push(value);
@@ -703,11 +704,11 @@ function parseCommandOptions(command, rawArgs) {
       }
     }
     // lsof의 -i는 인수 없이도 유효하며 -iTCP:443 같은 결합형 필터도 허용합니다.
-    if (command === "lsof" && original === "-i" && i + 1 < args.length && /^(?:[46])?(?:(?:TCP|UDP))?(?:@[^:]+)?(?::[0-9,*-]+)?$/i.test(args[i + 1])) {
+    if (command === "lsof" && original === "-i" && i + 1 < args.length && /^(?:[46])?(?:(?:TCP|UDP|UDPLITE))?(?:@(?:\[[^\]]+\]|[^:]+))?(?::[A-Za-z0-9_*?,.-]+)?$/i.test(args[i + 1])) {
       const lsofDef = aliases.get("-i");
       if (lsofDef) { pushOption(lsofDef, args[++i]); continue; }
     }
-    if (command === "lsof" && /^-i(?:[46])?(?:TCP|UDP)?(?:@[^:]+)?(?::[0-9,*-]+)?$/i.test(original)) {
+    if (command === "lsof" && /^-i(?:[46])?(?:TCP|UDP|UDPLITE)?(?:@(?:\[[^\]]+\]|[^:]+))?(?::[A-Za-z0-9_*?,.-]+)?$/i.test(original)) {
       const lsofDef = aliases.get("-i");
       if (lsofDef) { pushOption(lsofDef, original.length > 2 ? original.slice(2) : true); continue; }
     }
