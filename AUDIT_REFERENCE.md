@@ -344,3 +344,20 @@ GitHub Actions의 validate 작업에서 JavaScript 구문 검사, 메뉴 예제 
 - grep의 BRE/ERE는 제한된 호환 계층이며 GNU grep 정규식 엔진 전체와 같지 않다.
 - 미지원 옵션 조합은 실제 프로그램처럼 동작한다고 가장하지 않고, 향후 명시적으로 오류 처리하거나 help에 지원 범위를 표시해야 한다.
 - 모바일·브라우저 UI E2E 및 실제 Linux 배포판별 비교 테스트는 아직 수행하지 않았다.
+
+
+## 12. 2026-12-07 후속 호환성 수정
+
+| 영역 | 수정 |
+|---|---|
+| Nmap `-p` | 명시 포트 0, 생략 범위 양 끝, 저장된 서비스 이름 wildcard |
+| Nmap `--exclude-ports` | TCP/UDP qualifier 지속 규칙 |
+| Nmap `-sU` | UDP-only 결과에서 TCP fixture가 출력되지 않도록 필터링 |
+| Nmap `-sO` | 프로토콜 번호 및 제외 번호/범위 처리 |
+| lsof `-i` | 대괄호 IPv6 주소, 서비스 이름, 여러 `-i` 선택자 |
+| systemctl | is-active/is-failed/is-enabled 성공 판정 및 --quiet |
+| ip neigh | get ADDRESS dev DEVICE 외 추가 인수 거부 |
+| ss | 기본 선택 설명과 fixture 결과 일치 |
+| workflow | fixture-passed 재점검 상태 집계 |
+
+Nmap wildcard는 프로젝트의 작은 서비스 fixture에만 적용된다. lsof는 실제 프로세스/소켓을 조회하지 않으며 저장된 주소만 필터링한다. systemctl은 실제 unit 상태를 확인하지 않는다. 자동 테스트의 통과가 실제 도구와 완전히 동일함을 보증하지 않는다.
