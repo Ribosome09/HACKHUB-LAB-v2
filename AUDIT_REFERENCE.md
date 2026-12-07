@@ -252,7 +252,7 @@ node tests/compatibility-smoke.js
 | SS-03 | `netstat`의 알 수 없는 위치 인수를 오류로 처리 |
 | TR-01 | IPv6 전용 경유지 fixture 출력 |
 | CU-01 | `curl -s`에서도 전송 실패 상태 유지 |
-| CU-02 | 다중 URL을 조용히 무시하지 않고 명시적으로 거부 |
+| CU-02 | 허용된 로컬 fixture URL의 다중 URL 순차 처리를 추가(실제 요청 없음) |
 | CU-03 | 요청 메서드와 본문 안내 문구 일치 |
 | GR-01 / GR-02 | `grep -e`와 파일 인수 분리, `-s`의 오류 상태 유지 |
 | GR-03 | context 옵션을 지정한 검색 결과 사이에 그룹 구분선 표시 |
@@ -281,7 +281,7 @@ JSON/CSV/짧은 출력 경로의 후행 안내 문구를 제거하거나 별도 
 - Nmap 서비스 이름·포트 범위·스캔 조합은 제한된 호환 프로필이다. 모든 Nmap 옵션과 wildcard·생략 범위까지 구현한 것은 아니다.
 - iproute2, ss, netstat, traceroute, curl, dig, grep, ps, systemctl, lsof는 실제 OS/커널/프로세스/네트워크를 조회하지 않는다.
 - GNU grep 정규식은 제한된 BRE/ERE 호환 계층이며 전체 POSIX/GNU 정규식 엔진과 같지 않다.
-- `curl` 다중 URL은 아직 처리하지 않고 명시적으로 거부한다.
+- `curl` 다중 URL은 허용된 훈련 호스트의 정적 fixture에 한정해 처리한다. 일반 인터넷 주소나 실제 HTTP 연결은 여전히 지원하지 않는다.
 - 읽기 전용 정책상 서비스 시작·중지, 방화벽 변경, 실제 계정·파일·네트워크 변경은 수행하지 않는다.
 - 모바일 실제 기기에서 터미널 키보드, 스크롤, 접근성, 레이아웃을 직접 검증한 것은 아니다.
 
@@ -383,3 +383,12 @@ Nmap wildcard는 프로젝트의 작은 서비스 fixture에만 적용된다. ls
 - ip route get의 정상 대상 및 불필요한 trailing selector 거부
 
 다중 URL 지원은 HTTP 요청을 보내지 않는다. 각 URL은 허용된 훈련 호스트와 고정 응답 fixture만 사용한다. 이 브라우저 시뮬레이터가 실제 curl 또는 Linux 명령을 대체한다는 뜻은 아니다.
+
+
+## 14. 2026-12-07 ss 필터 표현식 보완
+
+- `ss`의 fixture 조회 필터에 `state`, `sport`, `dport`, `src`, `dst` 조건을 추가했다.
+- 인접 조건은 AND, 명시적인 `or`는 OR 그룹, `not`은 다음 조건의 부정으로 처리한다.
+- 포트 비교는 `=`, `==`, `!=`, `<`, `<=`, `>`, `>=` 및 ssh/http/https/domain 같은 일부 서비스 별칭을 지원한다.
+- 괄호를 포함한 전체 iproute2 filter grammar, 모든 상태/selector/연산자는 아직 구현하지 않았다. 지원하지 않는 표현식은 조용히 무시하지 않고 오류로 처리한다.
+- 필터는 정적 SOCKETS fixture만 대상으로 하며 실제 커널 소켓이나 프로세스는 조회하지 않는다.

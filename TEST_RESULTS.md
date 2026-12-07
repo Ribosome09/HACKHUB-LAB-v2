@@ -80,3 +80,6 @@ Validation remains fixture-only; it does not run native tools, send packets, con
 추가한 검사: curl 반복 `-d`, `-G`, 다중 URL 순차 fixture 및 종료 상태, grep `-e`/`-f`·문맥 그룹·`-o` 결합, ls 단일/복수/재귀 헤더, ip route get 추가 인수 거부.
 
 현재 GitHub Actions 기록에서 등록 옵션 단독 실행은 **408개**입니다. 이는 옵션 조합 408개가 아니며, 조합별 의미 검사는 전용 회귀 사례에 한정됩니다.
+
+
+추가 ss 검사: state + port AND, port OR 그룹, src/dst 주소 일치, 포트 범위 오류, 끝에 연산자가 남는 불완전 필터를 확인합니다. 괄호 포함 전체 iproute2 필터 문법은 지원 범위 밖입니다.

@@ -245,6 +245,18 @@ const lsRecursive=output(lab.run("ls -R /var/log",true));
 assert.ok(lsRecursive.startsWith("/var/log:"),"ls -R retains directory headings");
 const ipDev=output(lab.run("ip addr show dev eth0",true));
 assert.ok(ipDev.includes("eth0")&&!ipDev.includes("wlan0")&&!ipDev.includes("lo:"),"ip addr show dev IFACE must filter requested interface");
+const ssDport=output(lab.run("ss -tna dport = :443",true));
+assert.ok(ssDport.includes("192.0.2.10:443")&&!ssDport.includes("0.0.0.0:443"),"ss dport filter selects the matching peer socket");
+const ssSport=output(lab.run("ss -tln sport = :443",true));
+assert.ok(ssSport.includes("0.0.0.0:443")&&!ssSport.includes("0.0.0.0:80"),"ss sport filter selects the matching local listening port");
+const ssAnd=output(lab.run("ss -tna state established dport = :443",true));
+assert.ok(ssAnd.includes("ESTAB")&&ssAnd.includes("192.0.2.10:443")&&!ssAnd.includes("0.0.0.0:22"),"ss adjacent state and port filters combine with AND");
+const ssOr=output(lab.run("ss -tna dport = :443 or sport = :22",true));
+assert.ok(ssOr.includes("192.0.2.10:443")&&ssOr.includes("0.0.0.0:22"),"ss OR filter returns either matching socket group");
+const ssAddress=output(lab.run("ss -tna src = 192.0.2.25 dst = 192.0.2.10",true));
+assert.ok(ssAddress.includes("192.0.2.25:52144")&&ssAddress.includes("192.0.2.10:443"),"ss src/dst filters match local and peer fixture addresses");
+assert.ok(lab.run("ss -tna dport = :70000",true).error,"ss rejects out-of-range port selectors");
+assert.ok(lab.run("ss -tna state established or",true).error,"ss rejects incomplete boolean filter expressions");
 
 lab.assessmentParts().retests.set("WEB-001",{status:"fixture-passed"});
 const workflowStatus=output(lab.run("assessment-status",true));

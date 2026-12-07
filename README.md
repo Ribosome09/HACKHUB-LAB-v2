@@ -134,3 +134,6 @@ git push -u origin main
 ### 추가 호환성 회귀 검사 (2026-12-07)
 
 curl 다중 URL의 정적 fixture 처리, 반복 `-d`, grep context group 및 `-o` 조합, ls 디렉터리 헤더, ip route get 인수 검증도 별도 회귀 검사에 포함됩니다. 옵션 단독 테스트와 전체 조합 테스트는 서로 다릅니다.
+
+
+추가 제한: `ss` 필터 표현식도 전체 iproute2 문법이 아니라 `state`, `sport`, `dport`, `src`, `dst`와 단순 AND/OR/NOT을 지원하는 교육용 부분집합입니다. 표시는 정적 소켓 fixture에서만 생성됩니다.

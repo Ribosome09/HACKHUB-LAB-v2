@@ -604,24 +604,91 @@
     }
     let rows = familyFiltered(SOCKETS);
     if (command === "ss" && args.length) {
+      // A deliberately small ss(8)-style expression parser over the local socket fixture.
+      // Adjacent predicates are ANDed; explicit OR starts another predicate group.
+      const stateMap = {
+        established: "ESTAB", estab: "ESTAB", listening: "LISTEN", listen: "LISTEN",
+        unconnected: "UNCONN", unconn: "UNCONN", all: "ALL", synsent: "SYN-SENT",
+        "syn-sent": "SYN-SENT", synrecv: "SYN-RECV", "syn-recv": "SYN-RECV",
+        finwait1: "FIN-WAIT-1", finwait2: "FIN-WAIT-2", timewait: "TIME-WAIT",
+        close: "CLOSE", closed: "CLOSE", closewait: "CLOSE-WAIT", lastack: "LAST-ACK", closing: "CLOSING"
+      };
+      const servicePorts = { ssh: 22, http: 80, https: 443, domain: 53, dns: 53 };
+      const groups = [[]];
+      let expectingTerm = true, negateNext = false;
+      const addPredicate = predicate => {
+        groups[groups.length - 1].push(negateNext ? row => !predicate(row) : predicate);
+        negateNext = false;
+        expectingTerm = false;
+      };
+      const endpointHost = endpoint => {
+        const value = String(endpoint || "");
+        if (value.startsWith("[")) return value.slice(1, value.indexOf("]"));
+        const colon = value.lastIndexOf(":");
+        return colon < 0 ? value : value.slice(0, colon);
+      };
+      const endpointPort = endpoint => {
+        const match = /:(\d+|\*)$/.exec(String(endpoint || ""));
+        return match ? match[1] : "";
+      };
       for (let pos = 0; pos < args.length;) {
         const token = String(args[pos]).toLowerCase();
-        if (token === "state") {
-          const stateMap = { established: "ESTAB", estab: "ESTAB", listening: "LISTEN", listen: "LISTEN", unconnected: "UNCONN", unconn: "UNCONN", all: "ALL" };
-          const wanted = stateMap[String(args[pos + 1] || "").toLowerCase()];
-          if (!wanted) return fail(["ss: unsupported state filter"]);
-          if (wanted !== "ALL") rows = rows.filter(row => row.state === wanted);
-          pos += 2; continue;
+        if (token === "and" || token === "or") {
+          if (expectingTerm) return fail(["ss: and/or 연산자 앞에는 필터 조건이 필요합니다."]);
+          if (token === "or") groups.push([]);
+          expectingTerm = true;
+          pos++;
+          continue;
         }
-        if (token === "dport" || token === "sport") {
-          const operator = args[pos + 1], portMatch = /^:?([0-9]{1,5})$/.exec(String(args[pos + 2] || ""));
-          if (!["=", "=="].includes(operator) || !portMatch) return fail(["ss: port filter syntax is dport = :PORT or sport = :PORT"]);
-          const field = token === "dport" ? "peer" : "local", port = portMatch[1];
-          rows = rows.filter(row => row[field].endsWith(":" + port) || row[field].endsWith(":" + port + "*"));
-          pos += 3; continue;
+        if (token === "not") {
+          if (!expectingTerm || negateNext) return fail(["ss: not은 필터 조건 앞에 한 번만 올 수 있습니다."]);
+          negateNext = true;
+          pos++;
+          continue;
+        }
+        if (token === "state") {
+          const rawStates = String(args[pos + 1] || "").toLowerCase().split(",");
+          if (!args[pos + 1] || rawStates.some(value => !stateMap[value])) return fail(["ss: 지원하지 않는 state 필터입니다."]);
+          const wanted = new Set(rawStates.map(value => stateMap[value]));
+          addPredicate(row => wanted.has("ALL") || wanted.has(row.state));
+          pos += 2;
+          continue;
+        }
+        if (["dport", "sport"].includes(token)) {
+          const operator = String(args[pos + 1] || "");
+          const rawPort = String(args[pos + 2] || "").replace(/^:/, "").toLowerCase();
+          const compareOperators = ["=", "==", "!=", "<", "<=", ">", ">="];
+          const port = Object.prototype.hasOwnProperty.call(servicePorts, rawPort) ? servicePorts[rawPort] : Number(rawPort);
+          if (!compareOperators.includes(operator) || !rawPort || (!Number.isInteger(port) || port < 0 || port > 65535)) {
+            return fail(["ss: port filter syntax is sport/dport (=, !=, <, <=, >, >=) PORT"]);
+          }
+          const field = token === "dport" ? "peer" : "local";
+          addPredicate(row => {
+            const candidate = Number(endpointPort(row[field]));
+            if (!Number.isFinite(candidate)) return false;
+            if (operator === "=" || operator === "==") return candidate === port;
+            if (operator === "!=") return candidate !== port;
+            if (operator === "<") return candidate < port;
+            if (operator === "<=") return candidate <= port;
+            if (operator === ">") return candidate > port;
+            return candidate >= port;
+          });
+          pos += 3;
+          continue;
+        }
+        if (token === "src" || token === "dst") {
+          const operator = String(args[pos + 1] || "");
+          const address = String(args[pos + 2] || "").replace(/^\[|\]$/g, "");
+          if (!["=", "==", "!="].includes(operator) || !address) return fail(["ss: address filter syntax is src/dst (=, !=) ADDRESS"]);
+          const field = token === "src" ? "local" : "peer";
+          addPredicate(row => operator === "!=" ? endpointHost(row[field]) !== address : endpointHost(row[field]) === address);
+          pos += 3;
+          continue;
         }
         return fail(["ss: unsupported filter expression: " + args.slice(pos).join(" ")]);
       }
+      if (expectingTerm || negateNext || groups.some(group => !group.length)) return fail(["ss: 필터 식이 연산자 또는 not으로 끝났습니다."]);
+      rows = rows.filter(row => groups.some(group => group.every(predicate => predicate(row))));
     } else if (command === "netstat" && args.length) {
       return fail(["netstat: unexpected positional arguments: " + args.join(" ")]);
     }
