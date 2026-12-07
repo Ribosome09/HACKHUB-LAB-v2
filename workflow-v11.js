@@ -139,7 +139,7 @@
       `identity / input / API  ${mark(a.accessReviewed && a.inputReviewed && a.apiReviewed)}`,
       `vulnerability triage    ${mark(a.vulnerabilityReviewed)}`,
       `findings / evidence     ${d.findings.size} / ${d.evidence.size}`,
-      `remediation / retest    ${d.remediation.size} / ${[...d.retests.values()].filter(x => x.status === "passed").length}`,
+      `remediation / retest    ${d.remediation.size} / ${[...d.retests.values()].filter(x => x.status === "fixture-passed").length}`,
       `final report            ${mark(a.reportGenerated)}`
     ];
     if (!p.flags.has("--verbose")) return ok([...summary, "Use assessment-status --verbose for per-check detail."]);
