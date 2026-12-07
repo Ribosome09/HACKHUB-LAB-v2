@@ -28,7 +28,8 @@ function createLab() {
     tokenize: raw => tokenize(raw),
     parse: (command, args) => parseCommandOptions(command, args),
     targetIp: LAB_IP,
-    targetHost: LAB_HOST
+    targetHost: LAB_HOST,
+    assessmentParts: () => state.assessmentParts
   })`, context);
 }
 
@@ -84,6 +85,17 @@ assert.ok(nmapLight.includes("Version probe intensity: 2/9"), "--version-light m
 assert.ok(nmapAll.includes("Version probe intensity: 9/9"), "--version-all must select intensity 9");
 assert.ok(nmapSequential.includes("Port probe order: sequential (-r)"), "-r must describe sequential probe order without changing sorted result rows");
 assert.ok(nmapDefault.indexOf("25/tcp") < nmapDefault.indexOf("3306/tcp"), "Nmap output rows must remain numerically ordered by port");
+const nmapWildcard=output(lab.run("nmap -p http* training-target.local",true));
+assert.ok(nmapWildcard.includes("80/tcp")&&nmapWildcard.includes("8080/tcp"),"Nmap service wildcard must match fixture services");
+const nmapRange=output(lab.run("nmap -p -1024 training-target.local",true));
+assert.ok(nmapRange.includes("22/tcp")&&nmapRange.includes("443/tcp")&&!nmapRange.includes("3306/tcp"),"Nmap omitted range start defaults to 1");
+assert.equal(lab.run("nmap -p 0 training-target.local",true).error,false,"Nmap accepts explicit port zero");
+const nmapExclude=output(lab.run("nmap -sS -sU -p T:22,80,U:53,111 --exclude-ports U:53 training-target.local",true));
+assert.ok(nmapExclude.includes("22/tcp")&&nmapExclude.includes("80/tcp")&&!nmapExclude.includes("53/udp"),"Nmap exclusion protocol qualifier persists");
+const nmapUdp=output(lab.run("nmap -sU -p T:22 training-target.local",true));
+assert.ok(!nmapUdp.includes("22/tcp"),"UDP-only Nmap scans must not show TCP rows");
+const nmapProtocolExclude=output(lab.run("nmap -sO -p 1,6,17,47 --exclude-ports 6 training-target.local",true));
+assert.ok(nmapProtocolExclude.includes("icmp")&&!nmapProtocolExclude.includes("tcp")&&nmapProtocolExclude.includes("udp"),"Nmap -sO honors excluded protocol numbers");
 console.log("Nmap option-dependent results: PASS (-sV, -p filtering, -F, -r, version profiles, no-argument help)");
 
 // Execute every option definition independently using a valid positional example for its command.
@@ -171,9 +183,21 @@ assert.ok(mixedNmap.includes("53/udp open|filtered"),"Nmap UDP rows must retain 
 const lsofTcp443=output(lab.run("lsof -nP -iTCP:443",true));
 assert.ok(lsofTcp443.includes("nginx")&&lsofTcp443.includes("443"),"lsof -iTCP:443 must return matching TCP/443 fixture rows");
 assert.ok(!lsofTcp443.includes("*:80")&&!lsofTcp443.includes("*:22"),"lsof -iTCP:443 must exclude other ports");
+const lsofV6=output(lab.run("lsof -nP -i6@[2001:db8::10]:8443",true));
+assert.ok(lsofV6.includes("app-server-v6")&&lsofV6.includes("[2001:db8::10]:8443"),"lsof parses bracketed IPv6 selectors");
+const lsofService=output(lab.run("lsof -nP -iTCP:https",true));
+assert.ok(lsofService.includes("*:443")&&!lsofService.includes("*:80"),"lsof resolves service-name selectors");
+const lsofMulti=output(lab.run("lsof -nP -iTCP:443 -iUDP:53",true));
+assert.ok(lsofMulti.includes("*:443")&&lsofMulti.includes("127.0.0.1:53"),"multiple -i selectors are ORed");
 assert.equal(output(lab.run("systemctl is-active nginx",true)).trim(),"active","systemctl is-active must resolve default .service suffix");
 assert.equal(output(lab.run("systemctl is-failed legacy-sync",true)).trim(),"failed","systemctl is-failed must report failed unit");
 assert.equal(output(lab.run("systemctl is-enabled app.socket",true)).trim(),"static","systemctl is-enabled must report unit-file state");
+assert.equal(lab.run("systemctl is-active logrotate.timer",true).error,true,"is-active fails if no requested unit is active");
+assert.equal(lab.run("systemctl is-failed nginx",true).error,true,"is-failed fails if no requested unit is failed");
+assert.equal(lab.run("systemctl is-failed legacy-sync nginx",true).error,false,"is-failed succeeds if any requested unit is failed");
+assert.equal(lab.run("systemctl is-active nginx missing.service",true).error,false,"is-active succeeds if any requested unit is active");
+assert.equal(lab.run("systemctl --quiet is-active nginx",true).lines.length,0,"systemctl --quiet suppresses state output");
+assert.equal(lab.run("systemctl --quiet is-active logrotate.timer",true).error,true,"quiet mode preserves failure status");
 const ufwApps=output(lab.run("ufw app list",true));
 assert.ok(ufwApps.includes("OpenSSH")&&ufwApps.includes("Nginx Full"),"ufw app list must enumerate profiles");
 assert.ok(lab.run("ufw app info Unknown",true).error,"ufw app info must reject unknown profiles");
@@ -188,7 +212,11 @@ assert.ok(grepCountNoMatch.error&&output(grepCountNoMatch).trim().startsWith("0"
 const grepQuietWithMatchAndMissingFile=lab.run("grep -q -s Failed /var/log/auth.log /missing",true);
 assert.equal(grepQuietWithMatchAndMissingFile.error,false,"grep -q must return success when a match is found");
 assert.ok(lab.run("ip addr get 192.0.2.25",true).error,"ip address object must reject unsupported get action");
+assert.ok(lab.run("ip neigh get 192.0.2.1 dev eth0 extra",true).error,"ip neigh get rejects trailing arguments");
 const ipDev=output(lab.run("ip addr show dev eth0",true));
 assert.ok(ipDev.includes("eth0")&&!ipDev.includes("wlan0")&&!ipDev.includes("lo:"),"ip addr show dev IFACE must filter requested interface");
 
+lab.assessmentParts().retests.set("WEB-001",{status:"fixture-passed"});
+const workflowStatus=output(lab.run("assessment-status",true));
+assert.ok(/remediation \/ retest\s+0 \/ 1/.test(workflowStatus),"assessment-status counts fixture-passed retests");
 console.log("runtime regression checks: PASS");
