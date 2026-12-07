@@ -165,7 +165,7 @@ assert.ok(!journalCat.includes("[SIMULATION]"), "journalctl cat output must not 
 const silentCurl = lab.run("curl -s https://training-target.local/unavailable", true);
 assert.equal(silentCurl.error, true, "curl -s must preserve transport failure status");
 const curlBody=output(lab.run("curl -d q=training -d mode=sample https://training-target.local/",true));
-assert.ok(curlBody.includes("Request body configured for POST: q=training&mode=sample"),"curl -d accepts repeated data fields and models their joined request body");
+assert.ok(curlBody.includes("Request body configured for POST: q=training&mode=sample"),"curl -d accepts repeated data fields and models their joined request body; actual output: "+curlBody);
 const curlGetData=output(lab.run("curl -G -d q=training https://training-target.local/",true));
 assert.ok(curlGetData.includes("GET query mode: data would be appended to the query string (q=training)"),"curl -G moves data metadata to the query string");
 const curlMultiple=lab.run("curl -s -S https://training-target.local/unavailable https://training-target.local/",true);
