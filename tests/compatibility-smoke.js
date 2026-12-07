@@ -26,6 +26,10 @@ assert.ok(engine.includes("rawArgs.length === 0) return ok(formatCommandHelp(\"n
 assert.ok(engine.includes("let currentProto = udpMode ? \"udp\" : \"tcp\"") && engine.includes("hasProtocolQualifier"), "Nmap protocol qualifier must persist across comma-separated ports");
 assert.ok(engine.includes("const descending = rawKey.startsWith(\"-\")"), "ps sort direction must match the requested key");
 assert.ok(engine.includes("unitFileState"), "systemctl unit-file state must be independent from active state");
+assert.ok(engine.includes("enabledSuccess")&&engine.includes('flags.has("--quiet")'),"systemctl is-* success/quiet semantics are implemented");
+assert.ok(engine.includes("wildcardService")&&engine.includes("selectedProtocols.has(row.proto)"),"Nmap wildcard and protocol selection are implemented");
+assert.ok(engine.includes("rawSelectors")&&engine.includes("2001:db8::10"),"lsof repeated and IPv6 selectors are implemented");
+assert.ok(engine.includes('status === "fixture-passed"'),"workflow status counts fixture-passed retests");
 assert.ok(engine.includes("too many arguments"), "cd must reject extra positional arguments");
 assert.ok(engine.includes("targets.flatMap(path =>") && engine.includes('["cat", "head", "tail"].includes(command)'), "multi-path shell display must be supported");
 assert.ok(app.includes('original === "-i" && i + 1 < args.length') && app.includes('^-i(?:[46])?(?:TCP|UDP)?'), "lsof compact and separated -i selectors must be parsed by the shared option parser");
