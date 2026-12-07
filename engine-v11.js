@@ -255,10 +255,24 @@
       const requested = String(options["-p"] || "1,6,17,47").split(",");
       const wanted = new Set();
       for (const item of requested) {
-        const range = /^(\d+)-(\d+)$/.exec(item);
-        if (range) { const lo = Number(range[1]), hi = Number(range[2]); if (lo < 0 || hi > 255 || lo > hi) return fail(["nmap -sO: protocol range must be 0-255"]); for (let n = lo; n <= hi; n++) wanted.add(n); }
-        else if (/^\d+$/.test(item) && Number(item) <= 255) wanted.add(Number(item));
+        const range = /^(\d*)-(\d*)$/.exec(item);
+        if (range) {
+          const lo = range[1] === "" ? 0 : Number(range[1]), hi = range[2] === "" ? 255 : Number(range[2]);
+          if (lo < 0 || hi > 255 || lo > hi) return fail(["nmap -sO: protocol range must be 0-255"]);
+          for (let n = lo; n <= hi; n++) wanted.add(n);
+        } else if (/^\d+$/.test(item) && Number(item) <= 255) wanted.add(Number(item));
         else return fail(["nmap -sO: use protocol numbers 0-255 with -p"]);
+      }
+      if (options["--exclude-ports"]) {
+        for (const rawItem of String(options["--exclude-ports"]).split(",")) {
+          const item = rawItem.trim(), range = /^(\d*)-(\d*)$/.exec(rawItem.trim());
+          if (range) {
+            const lo = range[1] === "" ? 0 : Number(range[1]), hi = range[2] === "" ? 255 : Number(range[2]);
+            if (lo < 0 || hi > 255 || lo > hi) return fail(["nmap -sO: excluded protocol range must be 0-255"]);
+            for (let n = lo; n <= hi; n++) wanted.delete(n);
+          } else if (/^\d+$/.test(item) && Number(item) <= 255) wanted.delete(Number(item));
+          else return fail(["nmap -sO: --exclude-ports accepts protocol numbers 0-255"]);
+        }
       }
       const protocols = allProtocols.filter(row => wanted.has(row.number));
       const lines = ["Starting Nmap IP protocol scan (HACKHUB SIMULATION)", `Nmap report for ${target}`, "PROTO  STATE          NAME", ...protocols.map(row => `${String(row.number).padEnd(6)} ${row.state.padEnd(14)} ${row.name}`), "[SIMULATION] IP protocol records only; no TCP/UDP port table and no packets sent."];
@@ -269,30 +283,50 @@
     const mixedTcpUdp = udpRequested && Boolean(tcpScan);
     const selectedProtocols = mixedTcpUdp ? new Set(["tcp", "udp"]) : new Set([udpMode ? "udp" : "tcp"]);
     const portSpec = flags.has("-p-") ? "1-65535" : options["-p"] || null;
-    let chosen;
-    if (portSpec) {
-      const wanted = new Set();
-      let currentProto = udpMode ? "udp" : "tcp";
-      let hasProtocolQualifier = false;
-      for (const rawPart of String(portSpec).split(",")) {
+    const servicePorts = { ftp: 21, ssh: 22, telnet: 23, smtp: 25, domain: 53, dns: 53, http: 80, pop3: 110, imap: 143, https: 443, mysql: 3306 };
+    const wildcardService = pattern => new RegExp("^" + pattern.replace(/\*/g, ".*").replace(/\?/g, ".") + "$", "i");
+    const addPortSpec = (specText, initialProto, destination) => {
+      let currentProto = initialProto, hasProtocolQualifier = false;
+      for (const rawPart of String(specText).split(",")) {
         const part = rawPart.trim();
+        if (!part) return "empty port item";
         const prefix = /^(T|U):/i.exec(part);
         if (prefix) { currentProto = prefix[1].toUpperCase() === "U" ? "udp" : "tcp"; hasProtocolQualifier = true; }
-        const protos = prefix || hasProtocolQualifier ? [currentProto] : mixedTcpUdp ? ["tcp", "udp"] : [currentProto];
+        const protos = hasProtocolQualifier ? [currentProto] : (mixedTcpUdp ? ["tcp", "udp"] : [currentProto]);
         const spec = prefix ? part.slice(prefix[0].length) : part;
-        const servicePorts = { ftp: 21, ssh: 22, telnet: 23, smtp: 25, domain: 53, dns: 53, http: 80, pop3: 110, imap: 143, https: 443, mysql: 3306 };
-        const isNumber = /^\d+$/.test(spec);
-        if (isNumber || Object.prototype.hasOwnProperty.call(servicePorts, spec.toLowerCase())) {
-          const n = isNumber ? Number(spec) : servicePorts[spec.toLowerCase()];
-          if (n < 0 || n > 65535) return fail([`nmap: port range error ${part} (0-65535)`]);
-          protos.forEach(proto => wanted.add(`${proto}:${n}`));
-        } else if (/^\d+-\d+$/.test(spec)) {
-          const [a, b] = spec.split("-").map(Number);
-          if (a < 0 || b > 65535 || a > b) return fail([`nmap: port range error ${part} (0-65535)`]);
-          protos.forEach(proto => NMAP_FIXTURE.forEach(row => { if (row.proto === proto && row.port >= a && row.port <= b) wanted.add(`${proto}:${row.port}`); }));
-        } else return fail([`nmap: 잘못된 포트 지정 '${part}'. 예: -p 80 또는 -p 22,80,443`]);
+        const range = /^(\d*)-(\d*)$/.exec(spec);
+        if (/^\d+$/.test(spec)) {
+          const port = Number(spec);
+          if (port > 65535) return "port must be 0-65535";
+          protos.forEach(proto => destination.add(proto + ":" + port));
+          continue;
+        }
+        if (range) {
+          const first = range[1] === "" ? 1 : Number(range[1]), last = range[2] === "" ? 65535 : Number(range[2]);
+          if (first < 0 || last > 65535 || first > last) return "port range must be 0-65535 and ascending";
+          protos.forEach(proto => NMAP_FIXTURE.forEach(row => { if (row.proto === proto && row.port >= first && row.port <= last) destination.add(proto + ":" + row.port); }));
+          continue;
+        }
+        const lower = spec.toLowerCase();
+        if (Object.prototype.hasOwnProperty.call(servicePorts, lower)) {
+          protos.forEach(proto => destination.add(proto + ":" + servicePorts[lower]));
+          continue;
+        }
+        if (/^[a-z0-9_*?-]+$/i.test(spec)) {
+          const matcher = wildcardService(spec);
+          NMAP_FIXTURE.forEach(row => { if (matcher.test(row.service)) protos.forEach(proto => { if (proto === row.proto) destination.add(row.proto + ":" + row.port); }); });
+          Object.entries(servicePorts).forEach(([name, port]) => { if (matcher.test(name)) protos.forEach(proto => destination.add(proto + ":" + port)); });
+          if (NMAP_FIXTURE.some(row => matcher.test(row.service)) || Object.keys(servicePorts).some(name => matcher.test(name))) continue;
+        }
+        return "unknown service or invalid port item '" + part + "'";
       }
-      chosen = NMAP_FIXTURE.filter(row => wanted.has(`${row.proto}:${row.port}`));
+      return null;
+    };
+    let chosen;
+    if (portSpec) {
+      const wanted = new Set(), portError = addPortSpec(portSpec, udpMode ? "udp" : "tcp", wanted);
+      if (portError) return fail(["nmap: " + portError + " in -p '" + portSpec + "'"]);
+      chosen = NMAP_FIXTURE.filter(row => wanted.has(row.proto + ":" + row.port) && selectedProtocols.has(row.proto));
     } else if (flags.has("-F")) {
       chosen = NMAP_FIXTURE.filter(row => row.rank <= 100 && selectedProtocols.has(row.proto));
     } else if (flags.has("--top-ports")) {
@@ -301,27 +335,11 @@
     } else {
       chosen = NMAP_FIXTURE.filter(row => selectedProtocols.has(row.proto));
     }
-
     if (options["--exclude-ports"]) {
-      const excluded = new Set();
-      for (const part of String(options["--exclude-ports"]).split(",")) {
-        const item = part.trim();
-        const prefix = /^(T|U):/i.exec(item);
-        const proto = prefix ? (prefix[1].toUpperCase() === "U" ? "udp" : "tcp") : (udpMode ? "udp" : "tcp");
-        const spec = prefix ? item.slice(prefix[0].length) : item;
-        if (/^\d+$/.test(spec)) {
-          const n = Number(spec); if (n < 1 || n > 65535) return fail([`nmap: 제외 포트 '${item}'는 1~65535 범위여야 합니다.`]);
-          excluded.add(`${proto}:${n}`);
-        }
-        else if (/^\d+-\d+$/.test(spec)) {
-          const [a, b] = spec.split("-").map(Number);
-          if (a < 1 || b > 65535 || a > b) return fail([`nmap: 잘못된 제외 포트 범위 '${item}'`]);
-          NMAP_FIXTURE.forEach(row => { if (row.proto === proto && row.port >= a && row.port <= b) excluded.add(`${proto}:${row.port}`); });
-        } else return fail([`nmap: 잘못된 제외 포트 '${item}'`]);
-      }
-      chosen = chosen.filter(row => !excluded.has(`${row.proto}:${row.port}`));
+      const excluded = new Set(), error = addPortSpec(options["--exclude-ports"], udpMode ? "udp" : "tcp", excluded);
+      if (error) return fail(["nmap --exclude-ports: " + error]);
+      chosen = chosen.filter(row => !excluded.has(row.proto + ":" + row.port));
     }
-
     // Nmap scan methods have different state semantics. These are synthetic response fixtures, not live probes.
     const tcpStateMode = tcpScan || selectedScan;
     const ackScan = tcpStateMode === "-sA";
@@ -552,8 +570,9 @@
     if (object === "neigh") {
       const rows = [{ dst: "192.0.2.1", dev: "eth0", lladdr: "02:00:00:00:00:01", state: "REACHABLE" }, { dst: "192.0.2.53", dev: "eth0", lladdr: "02:00:00:00:00:53", state: "STALE" }];
       if (action === "get") {
-        const destination = args[objectIndex + 2], devIndex = args.indexOf("dev", objectIndex + 2), device = devIndex >= 0 ? args[devIndex + 1] : null;
-        if (!destination || !device) return fail(["ip neigh get: usage is ip neigh get ADDRESS dev DEVICE"]);
+        const selectors = args.slice(objectIndex + 2);
+        const destination = selectors[0], device = selectors.length === 3 && selectors[1] === "dev" ? selectors[2] : null;
+        if (!destination || !device || selectors.length !== 3) return fail(["ip neigh get: usage is ip neigh get ADDRESS dev DEVICE"]);
         const entry = rows.find(row => row.dst === destination && row.dev === device);
         if (!entry) return fail(["RTNETLINK answers: No entry (synthetic fixture)"]);
         if (flags.has("-j")) return ok([JSON.stringify(entry, null, flags.has("-p") ? 2 : 0)]);
@@ -653,7 +672,7 @@
       lines.push(cols.join("  "));
     }
     if (!rows.length) lines.push("(no matching socket records)");
-    if (!flags.has("-a") && !flags.has("-l")) lines.push("Default selection: established sockets only; use -a for all sockets or -l for listening sockets.");
+    if (!flags.has("-a") && !flags.has("-l")) lines.push("Default selection: listening sockets are omitted; non-listening TCP/UDP/UNIX fixture rows may be shown.");
     if (flags.has("-O")) lines.push("-O/--oneline: each socket record is kept on one line.");
     if (flags.has("-r")) lines.push("-r: name resolution is represented by service labels in this fixture; no DNS lookup occurred.");
     return ok(lines.concat("[SIMULATION] Read-only synthetic socket table."));
@@ -1314,43 +1333,55 @@
     { command: "nginx", pid: 522, user: "www-data", type: "IPv4", proto: "TCP", host: "*", port: "80", name: "*:80 (LISTEN)" },
     { command: "sshd", pid: 412, user: "root", type: "IPv4", proto: "TCP", host: "*", port: "22", name: "*:22 (LISTEN)" },
     { command: "dns-cache", pid: 205, user: "system", type: "IPv4", proto: "UDP", host: "127.0.0.1", port: "53", name: "127.0.0.1:53" },
-    { command: "app-server", pid: 610, user: "app", type: "IPv4", proto: "TCP", host: "192.0.2.10", port: "8443", name: "192.0.2.10:8443 (ESTABLISHED)" }
+    { command: "app-server", pid: 610, user: "app", type: "IPv4", proto: "TCP", host: "192.0.2.10", port: "8443", name: "192.0.2.10:8443 (ESTABLISHED)" },
+    { command: "app-server-v6", pid: 611, user: "app", type: "IPv6", proto: "TCP", host: "2001:db8::10", port: "8443", name: "[2001:db8::10]:8443 (ESTABLISHED)" }
   ];
   function runLsof(rawArgs) {
     const p = parsedCommand("lsof", rawArgs);
     if (p.error) return fail([...p.error, "도움말: help lsof"]);
     const { flags, options } = p;
     const groups = [];
-    if (flags.has("-i")) {
-      const selector = String(options["-i"] === true ? "" : options["-i"]);
-      const match = /^(?:([46]))?(?:(TCP|UDP))?(?:@([^:]+))?(?::([0-9,*-]+))?$/i.exec(selector);
-      if (!match) return fail([`lsof: 잘못된 -i 선택자 '${selector}'. 예: -i, -iTCP, -iTCP:443, -i@training-target.local`]);
-      const family = match[1] || null, protocol = match[2] ? match[2].toUpperCase() : null;
-      const rawHost = match[3] || null, portSpec = match[4] || null;
-      const hostAliases = {"training-target.local":"192.0.2.10","analyst-host.local":"192.0.2.25","localhost":"127.0.0.1","192.0.2.10":"192.0.2.10","192.0.2.25":"192.0.2.25","127.0.0.1":"127.0.0.1","*":"*"};
-      const host = rawHost ? hostAliases[rawHost] : null;
-      if (rawHost && host === undefined) return fail([`lsof: host '${rawHost}'은 이 훈련 fixture에 없습니다.`]);
-      const ports = [];
-      if (portSpec) for (const part of portSpec.split(",")) {
-        if (part === "*") { ports.push(() => true); continue; }
-        const range = /^(\d+)-(\d+)$/.exec(part);
-        if (range) {
-          const from=Number(range[1]), to=Number(range[2]);
-          if(from<0||to>65535||from>to)return fail([`lsof: 잘못된 포트 범위 '${part}'`]);
-          ports.push(value=>Number(value)>=from&&Number(value)<=to);
-        } else if (/^\d+$/.test(part)) {
-          const number=Number(part); if(number<0||number>65535)return fail([`lsof: 잘못된 포트 '${part}'`]);
-          ports.push(value=>Number(value)===number);
-        } else return fail([`lsof: 잘못된 포트 선택자 '${part}'`]);
+    const rawSelectors = options["-i"] === undefined ? [] : (Array.isArray(options["-i"]) ? options["-i"] : [options["-i"]]);
+    const internetPredicates = [], servicePorts = { ssh: 22, http: 80, https: 443, domain: 53, dns: 53 };
+    for (const rawSelector of rawSelectors) {
+      const selector = String(rawSelector === true ? "" : rawSelector);
+      const match = /^(?:([46]))?(?:(TCP|UDP|UDPLITE))?(?:@(\[[^\]]+\]|[^:]+))?(?::([A-Za-z0-9_*?,.-]+))?$/i.exec(selector);
+      if (!match) return fail(["lsof: invalid -i selector '" + selector + "'"]);
+      const family=match[1]||null, protocol=match[2]?match[2].toUpperCase():null;
+      const rawHost=match[3]?match[3].replace(/^\[|\]$/g,""):null, portSpec=match[4]||null;
+      const aliases={"training-target.local":"192.0.2.10","analyst-host.local":"192.0.2.25","localhost":"127.0.0.1","192.0.2.10":"192.0.2.10","192.0.2.25":"192.0.2.25","127.0.0.1":"127.0.0.1","2001:db8::10":"2001:db8::10","2001:db8::25":"2001:db8::25","*":"*"};
+      const host=rawHost?aliases[rawHost]:null;
+      if(rawHost&&host===undefined)return fail(["lsof: host '"+rawHost+"' is not in the training fixture"]);
+      const portTests=[];
+      if(portSpec)for(const part of portSpec.split(",")){
+        if(part==="*"){portTests.push(()=>true);continue;}
+        const range=/^(\d+)-(\d+)$/.exec(part);
+        if(range){
+          const from=Number(range[1]),to=Number(range[2]);
+          if(from<0||to>65535||from>to)return fail(["lsof: invalid port range '"+part+"'"]);
+          portTests.push(value=>Number(value)>=from&&Number(value)<=to);
+        }else if(/^\d+$/.test(part)){
+          const number=Number(part);
+          if(number>65535)return fail(["lsof: invalid port '"+part+"'"]);
+          portTests.push(value=>Number(value)===number);
+        }else{
+          const special=[".","*","+","?","^","$","{","}","(",")","|","[","]","\\"];
+          const escaped=part.split("").map(ch=>special.includes(ch)?"\\"+ch:ch).join("").replace(/\*/g,".*").replace(/\?/g,".");
+          const matcher=new RegExp("^"+escaped+"$","i");
+          const matches=Object.entries(servicePorts).filter(([name])=>matcher.test(name)).map(([,port])=>port);
+          if(!matches.length)return fail(["lsof: unknown service selector '"+part+"'"]);
+          portTests.push(value=>matches.includes(Number(value)));
+        }
       }
-      groups.push(row=>{
+      internetPredicates.push(row=>{
         const familyMatch=!family||(family==="4"?row.type==="IPv4":row.type==="IPv6");
         const protocolMatch=!protocol||row.proto===protocol;
         const hostMatch=!host||row.host===host||row.host==="*";
-        const portMatch=!ports.length||ports.some(test=>test(row.port));
+        const portMatch=!portTests.length||portTests.some(test=>test(row.port));
         return familyMatch&&protocolMatch&&hostMatch&&portMatch;
       });
     }
+    if(internetPredicates.length)groups.push(row=>internetPredicates.some(test=>test(row)));
     if(options["-p"])groups.push(row=>String(row.pid)===String(options["-p"]));
     if(options["-u"])groups.push(row=>row.user===options["-u"]);
     if(options["-c"])groups.push(row=>row.command.startsWith(String(options["-c"])));
@@ -1394,16 +1425,22 @@
     };
     if(["is-active","is-failed","is-enabled"].includes(verb)){
       const names=args.slice(1);
-      if(!names.length)return fail([`systemctl ${verb}: 최소 하나의 unit 이름이 필요합니다.`]);
-      const results=[];let unknown=false;
+      if(!names.length)return fail(["systemctl " + verb + ": 최소 하나의 unit 이름이 필요합니다."]);
+      const results=[];
       for(const name of names){
         const unit=resolveUnit(name);
-        if(!unit){results.push(verb==="is-enabled"?"not-found":"unknown");unknown=true;continue;}
+        if(!unit){results.push(verb==="is-enabled"?"not-found":"unknown");continue;}
         if(verb==="is-active")results.push(unit.active);
         else if(verb==="is-failed")results.push(unit.active==="failed"?"failed":"inactive");
         else results.push(unit.unitFileState);
       }
-      return unknown?fail(results):ok(results);
+      const enabledSuccess=new Set(["enabled","enabled-runtime","linked","linked-runtime","alias","static","indirect","generated","transient"]);
+      const success=verb==="is-active"
+        ? results.some(value=>value==="active")
+        : verb==="is-failed"
+          ? results.some(value=>value==="failed")
+          : results.some(value=>enabledSuccess.has(value));
+      return flags.has("--quiet") ? (success?ok([]):fail([])) : (success?ok(results):fail(results));
     }
     if(verb==="--failed"||flags.has("--failed")){
       const failed=SYSTEM_UNITS.filter(row=>row.active==="failed");
