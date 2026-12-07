@@ -1084,7 +1084,7 @@
       if (fileContents === null) return fail(flags.has("-s") ? [] : [`grep: ${rawPatternFile}: pattern file not found`]);
       // A blank line in a grep -f pattern file is an empty pattern (matches every line).
       // A truly empty pattern file contributes zero patterns.
-      if (fileContents.length > 0) patterns.push(...fileContents.replace(/\r?\n$/, "").split(/\r?\n"));
+      if (fileContents.length > 0) patterns.push(...fileContents.replace(/\r?\n$/, "").split(/\r?\n/));
     }
     if (flags.has("-E") && flags.has("-F")) return fail(["grep: -E(확장 정규식)와 -F(고정 문자열)는 함께 사용할 수 없습니다."]);
     const paths = hasExplicitPattern ? args : args.slice(1);
